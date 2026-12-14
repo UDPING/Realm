@@ -1,0 +1,13 @@
+.DS_Store
+.build/
+.swiftpm/
+__pycache__/
+*.pyc
+*.pem
+*.key
+*.p12
+.ruff_cache/
+dist/
+.env*
+node_modules/
+!updates/public.pem

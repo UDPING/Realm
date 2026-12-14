@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Realm — Codex account switcher</title>
+<meta name="description" content="Switch Codex accounts, compare remaining limits, and check reset times in one desktop window.">
+<link rel="icon" href="assets/icon.png">
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0">
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="apple" viewBox="0 0 24 24"><path fill="currentColor" d="M17.1.8c.2 2.4-1.8 5-4.5 5 .1-2.6 2.1-4.7 4.5-5Zm4 7.8c-3.1 1.8-3.4 7 .7 8.6-.9 2.4-3 6-5.2 6-1.5 0-2.1-1-4-1s-2.8 1-4.2 1C6 23.2 2.2 17.4 2.2 12.6c0-4.1 2.6-6.7 5.9-6.7 1.6 0 3.1 1.1 4.2 1.1s3-1.2 4.5-1.2c1.9 0 3.5.9 4.3 2.8Z"/></symbol>
+</svg>
+<main>
+<section class="hero" id="overview">
+<header class="wrap">
+<a class="brand" href="#overview"><img src="assets/icon.png" alt="">Realm</a>
+<nav id="links"><a href="#layouts">Preview</a><a href="#faq">FAQ</a></nav>
+<button class="get outline">Download <svg><use href="#down"/></svg></button>
+<button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="links"><span></span><span></span></button>
+</header>
+<div class="stage">
+<div class="intro">
+<h1>Switch accounts in Codex.</h1>
+<p>Compare usage limits and keep your conversation going.</p>
+<div class="actions"><button class="pill get"><svg><use href="#down"/></svg>Download Realm</button>
+<button id="watch"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 7.7v8.6l6.5-4.3Z" fill="currentColor"/></svg>Watch demo</button></div>
+</div>
+<div class="studio" id="layouts"><div class="window live" role="group" aria-label="Interactive sample accounts">
+<div class="screen"><img src="assets/Mono0.png" alt="Alex Chen, 76% remaining for five hours and 58% for the week" width="880" height="592">
+<div class="accounts"><button aria-label="Preview Alex" aria-pressed="true"></button><button aria-label="Preview Jules" aria-pressed="false"></button><button aria-label="Preview Morgan" aria-pressed="false"></button></div></div>
+<span role="status" class="sr"></span>
+</div>
+</div>
+<div class="options" role="group" aria-label="App preview">
+<button aria-pressed="true"><svg viewBox="0 0 20 20"><path d="M3 9a7 7 0 0 1 11-4.8M3 11a7 7 0 0 0 12 4M17 11v-1a7 7 0 0 0-.8-3"/></svg>Mono</button>
+<button aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M7 5h10M7 10h10M7 15h10M3 5h.3M3 10h.3M3 15h.3"/></svg>Classic</button>
+<button aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M2 6h3m5 0h8M2 14h8m5 0h3"/><circle cx="7.5" cy="6" r="2.5"/><circle cx="12.5" cy="14" r="2.5"/></svg>Settings</button>
+</div>
+<p class="hint" aria-live="polite">Select a name in the preview to switch accounts.</p>
+</div></section>
+<section class="wrap faq" id="faq">
+<h2>FAQ</h2>
+<div>
+<details><summary>What happens to my open chat?</summary><p>Your conversation stays open. With the switcher connected, your next request uses the account you select. Earlier limit messages remain visible.</p></details>
+<details><summary>How do I read the dial?</summary><p>The gold arc shows what’s left of your five-hour limit. The lavender arc shows your weekly balance. For exact percentages across all accounts, choose Classic in Settings.</p></details>
+<details><summary>Does Realm combine account limits?</summary><p>No. Each account keeps its own usage and reset schedule. Realm shows the remaining percentages for each one.</p></details>
+<details><summary>How do banked resets work?</summary><p>If an account has a banked reset available, expand its details and choose the reset option. Realm asks you to confirm before using it.</p></details>
+<details><summary>How do I find an account quickly?</summary><p>Press ⌘F on Mac or Ctrl F on Windows and Linux and type an email address or plan. You can also scroll through the account strip in Mono or use the list in Classic.</p></details>
+<details><summary>Where does Realm store my data?</summary><p>Realm keeps saved accounts, preferences and logs on your device. Sign-in, model requests and limits use OpenAI. Automatic updates connect to GitHub.</p></details>
+</div>
+</section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#overview"><img src="assets/icon.png" alt="">Realm</a><button class="get outline">Download <svg><use href="#down"/></svg></button></div></footer>
+<dialog id="install" aria-labelledby="install-title">
+<button class="close" aria-label="Close">×</button>
+<img src="assets/installer.png" alt="Realm’s Summit disk image">
+<div class="info"><h3 id="install-title">Download Realm</h3><small>1.6.0 · Desktop</small>
+<p>Choose a package for your computer. Realm includes its runtimes. Your system may restrict unsigned downloads.</p>
+<div class="packages">
+<a href="https://github.com/UDPING/Realm/releases/download/v1.6.0/Realm-1.6.0-macOS-universal.dmg">Mac <small>Universal DMG</small></a>
+<a href="https://github.com/UDPING/Realm/releases/download/v1.6.0/Realm-1.6.0-Windows-x64.exe">Windows <small>x64 installer</small></a>
+<a href="https://github.com/UDPING/Realm/releases/download/v1.6.0/Realm-1.6.0-Linux-amd64.deb">Linux <small>Debian · Ubuntu</small></a>
+<a href="https://github.com/UDPING/Realm/releases/download/v1.6.0/Realm-1.6.0-Linux-amd64.AppImage">Linux <small>AppImage</small></a>
+</div></div>
+</dialog>
+<dialog id="tour" aria-label="Realm demo">
+<button class="close" aria-label="Close">×</button>
+<div class="film"><div class="window"><img src="assets/Mono0.png" alt=""></div></div>
+<div class="info"><h3></h3><p></p><div class="controls"><button id="pause">Pause</button><span></span><button id="prev" aria-label="Previous slide">←</button><button id="next" aria-label="Next slide">→</button></div></div>
+</dialog>
+</body></html>
