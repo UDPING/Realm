@@ -1,9 +1,11 @@
-// Private, newline-delimited IPC. Credentials stay inside the Mac account service.
+// Private, newline-delimited IPC. Only display fields cross the UI boundary.
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import {
   access,
   appendFile,
+  chmod,
+  lstat,
   mkdir,
   readFile,
   rename,
@@ -40,12 +42,20 @@ let live,
 const status = new Map(),
   reading = new Map();
 const rows = () => live.snapshot().accounts;
+// Several readers can start and finish within a single UI frame. Avoid
+// serializing and repainting every row once for each individual transition.
+let frame;
+function queuePublish() {
+  frame ??= setTimeout(publish, 16);
+}
 function publish() {
+  clearTimeout(frame);
+  frame = undefined;
   send({
     accounts: rows().map((a) => {
       const u = status.get(a.id) || {};
       return {
-        ...a,
+        id: a.id,
         ...u,
         name: u.email || a.name,
         plan: u.plan || a.plan,
@@ -97,12 +107,13 @@ async function refresh(id) {
     }
   })();
   reading.set(id, task);
-  publish();
+  queuePublish();
   try {
     await task;
   } finally {
     reading.delete(id);
-    publish();
+    if (reading.size) queuePublish();
+    else publish();
   }
 }
 async function poll(seconds) {
@@ -221,18 +232,31 @@ async function redeem({ id, email, creditID, banked }) {
       saved.banked === banked &&
       saved.creditID === creditID &&
       saved.email === email
-    )
+    ) {
+      if (typeof saved.key !== "string" || !/^[0-9a-f-]{36}$/i.test(saved.key))
+        throw Error();
       key = saved.key;
+    }
   } catch (e) {
     if (e.code !== "ENOENT")
       throw Error("Check the last reset before retrying.");
   }
-  await writeFile(
-    pending + ".tmp",
-    JSON.stringify({ key, creditID, banked, email }),
-    { mode: 0o600 },
-  );
-  await rename(pending + ".tmp", pending);
+  // Persist the idempotency key before submitting, even if Realm crashes.
+  const temporary = pending + "." + randomUUID();
+  try {
+    await writeFile(
+      temporary,
+      JSON.stringify({ key, creditID, banked, email }),
+      {
+        mode: 0o600,
+        flag: "wx",
+        flush: true,
+      },
+    );
+    await rename(temporary, pending);
+  } finally {
+    await rm(temporary, { force: true });
+  }
   try {
     const result = await live.withAccountReader(id, [], (server) =>
       inspect(server, "redeem", [key, email, creditID, String(banked)]),
@@ -265,7 +289,24 @@ async function finishWhenIdle() {
   if (!busy && !gateway) process.exit(0);
 }
 async function handle(msg) {
+  if (!msg || typeof msg.action !== "string") return;
   const { action, id } = msg;
+  if (
+    ![
+      "dismiss",
+      "cancel",
+      "quit",
+      "poll",
+      "select",
+      "remove",
+      "redeem",
+      "add",
+      "open",
+      "standard",
+    ].includes(action)
+  )
+    return;
+  if (action === "select" && (typeof id !== "string" || !id)) return;
   if (action === "dismiss") {
     error = "";
     return publish();
@@ -293,6 +334,7 @@ async function handle(msg) {
   publish();
   try {
     await batch;
+    if (exiting) return;
     if (
       ["select", "remove", "redeem"].includes(action) &&
       !rows().some((a) => a.id === id)
@@ -333,9 +375,12 @@ async function handle(msg) {
         break;
     }
   } catch (e) {
-    error = e.code
-      ? "Could not complete the request. Check your connection and app location."
-      : e.message;
+    // JSON parse errors can include fragments of auth.json. Neither those
+    // nor filesystem errors should cross the process boundary.
+    error =
+      e.code != null || e instanceof SyntaxError || e instanceof TypeError
+        ? "Could not complete the request. Check your connection and app location."
+        : e.message;
     await log("Action failed: " + action);
   } finally {
     busy = "";
@@ -344,16 +389,29 @@ async function handle(msg) {
   }
 }
 try {
+  if (process.platform !== "win32") process.umask(0o077);
   await mkdir(root, { recursive: true, mode: 0o700 });
+  const dir = await lstat(root);
+  if (!dir.isDirectory()) throw Error();
+  if (process.platform !== "win32") {
+    if (dir.uid !== process.getuid()) throw Error();
+    if ((dir.mode & 0o777) !== 0o700) await chmod(root, 0o700);
+  }
   await access(cli);
   live = await createLiveAccounts(cli, {
     storage: root,
     workspaceState,
     onLoginProgress: log,
-    openBrowser: async (url) => send({ browser: url }),
+    openBrowser: async (url) => {
+      const login = new URL(url);
+      if (login.username || login.password || login.port)
+        throw Error("Codex returned an unexpected sign-in address.");
+      send({ browser: url });
+    },
   });
   if (
     !Array.isArray(rows()) ||
+    !rows().some((a) => a.id === "first") ||
     !rows().some((a) => a.id === live.modelAccount) ||
     new Set(rows().map((a) => a.id)).size !== rows().length ||
     rows().some(
@@ -361,7 +419,8 @@ try {
         typeof a.name !== "string" ||
         !a.name ||
         typeof a.plan !== "string" ||
-        !/^(first|[a-f0-9-]{36})$/i.test(a.id),
+        typeof a.id !== "string" ||
+        (a.id !== "first" && !/^[a-f0-9-]{36}$/i.test(a.id)),
     )
   )
     throw Error();

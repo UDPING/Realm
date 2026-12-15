@@ -1,12 +1,12 @@
-# Realm 1.6.0 for Windows and Linux
+# Realm 1.6.1 for Windows and Linux
 
 Download the [desktop release](https://github.com/UDPING/Realm/releases/latest). The installer digests are published in `SHA256SUMS`. Operating systems may restrict unsigned builds.
 
 ## Install
 
-- **Windows** — Open `Realm-1.6.0-Windows-x64.exe` and follow the installer. Launch **Realm (Codex)** from Start. The optional desktop shortcut is on the last page. Windows 10 and 11 x64 are the installation targets. Windows 11 on Arm uses Windows x64 translation. 32-bit Windows and Windows 10 on Arm are excluded. An unsigned build may be blocked by local policy.
-- **Ubuntu and Debian** — Open `Realm-1.6.0-Linux-amd64.deb` with the system package installer. Approve the dependency installation and open Realm from Applications. Use an amd64 desktop with glibc 2.36 or newer. Prefer this package for desktop integration. Package installation needs an administrator and may need internet access.
-- **Other Linux desktops** — Save `Realm-1.6.0-Linux-amd64.AppImage` in a permanent location. In Properties → Permissions allow execution, then open it. This portable edition relies on a compatible Linux desktop, glibc 2.36+, graphics and display libraries and permission to mount AppImages. A restricted desktop may require the Debian package. Native ARM Linux packages are not included.
+- **Windows** — Open `Realm-1.6.1-Windows-x64.exe` and follow the installer. Launch **Realm (Codex)** from Start. The optional desktop shortcut is on the last page. Windows 10 and 11 x64 are the installation targets. Windows 11 on Arm uses Windows x64 translation. 32-bit Windows and Windows 10 on Arm are excluded. An unsigned build may be blocked by local policy.
+- **Ubuntu and Debian** — Open `Realm-1.6.1-Linux-amd64.deb` with the system package installer. Approve the dependency installation and open Realm from Applications. For ARM64 choose `Realm-1.6.1-Linux-arm64.deb`. Use glibc 2.36+ on amd64 or 2.39+ on arm64. Prefer this package for desktop integration. Package installation needs an administrator and may need internet access.
+- **Other Linux desktops** — Save `Realm-1.6.1-Linux-amd64.AppImage` in a permanent location. In Properties → Permissions allow execution, then open it. This portable edition relies on a compatible Linux desktop, glibc 2.36+, graphics and display libraries and permission to mount AppImages. A restricted desktop may require the Debian package. On ARM64 use `Realm-1.6.1-Linux-arm64.AppImage` with glibc 2.39+.
 
 Qt, Python, Node.js and the account helper ship with Realm. No developer tools are required. The ChatGPT desktop app, a browser, a ChatGPT sign-in and internet access are necessary for online use. Desktop availability is separate from the ability to install Realm. Check the official [Windows](https://developers.openai.com/codex/windows/windows-app) and [Linux](https://developers.openai.com/codex/linux/linux-app) system requirements. The Linux companion is in preview. In particular, the Debian 12 test covers Realm itself.
 
@@ -64,6 +64,8 @@ sh packaging/windows-build.sh "$work/win32" "$work/release"
 (cd "$work/release" && sha256sum Realm-* > SHA256SUMS)
 ```
 
+For Linux ARM64, run the build on an Ubuntu 24.04 ARM64 host. Substitute `libpython3.12` and `libgtk-3-0t64` for the corresponding Debian packages. Omit NSIS and MinGW and skip both Windows commands. Use `linux-arm64` as the last argument to `stage.py`. The packaging script selects the corresponding AppImage runtime and Debian architecture automatically. The ARM64 Qt wheel requires glibc 2.39 or newer.
+
 The fetch script verifies the checked-in hashes. The AppImage continuous runtime may change upstream. Keep a verified copy of `$work/cache/runtime` for repeat builds. If the upstream continuous build changes, review the new runtime before updating its pinned digest. The Windows distribution uses the embedded 64-bit Python 3.12.10 runtime. Icons, the Summit installer bitmap and static weights derived from Inter ship in the source tree. The build does not need Apple's fonts or SF Symbols.
 
 ### Validation
@@ -71,6 +73,8 @@ The fetch script verifies the checked-in hashes. The AppImage continuous runtime
 Run the following after staging. The UI tests use temporary directories. The service tests substitute isolated CLI, desktop and upstream peers, including reset and cancellation scenarios. Use a disposable desktop for installer testing.
 
 ```sh
+python tests/linux-integration.py
+"$work/linux/node" --test tests/download.test.mjs
 cp tests/gui.py tests/startup.py "$work/linux/"
 xvfb-run -a python "$work/linux/gui.py" "$work/screens"
 xvfb-run -a python "$work/linux/startup.py"

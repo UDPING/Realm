@@ -100,3 +100,11 @@ test("corrupt or truncated downloads leave the original AppImage intact", async 
   if (process.platform !== "win32")
     assert.equal((await stat(old)).mode & 0o777, 0o755);
 });
+
+test("Linux release entries bind architecture and package format independently", () => {
+  const arm = envelope({ ...doc, assets: { armimage: asset, armdeb: asset } });
+  assert.equal(authenticate(arm, "armimage", publicKey).name, "Realm-1.7.1-Linux-arm64.AppImage");
+  assert.equal(authenticate(arm, "armdeb", publicKey).name, "Realm-1.7.1-Linux-arm64.deb");
+  for (const target of ["appimage", "deb", "mac", "windows", "__proto__"])
+    assert.throws(() => authenticate(arm, target, publicKey));
+});

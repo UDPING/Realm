@@ -2,10 +2,11 @@
 
 import ctypes
 import os
+import platform
 from pathlib import Path
 import shutil
 import sys
-from PySide6.QtCore import QProcess, QProcessEnvironment, QUrl
+from PySide6.QtCore import QCoreApplication, QProcess, QProcessEnvironment, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
@@ -46,18 +47,45 @@ def focus(pid):
             return True
 
         user.EnumWindows(visit, 0)
-    elif shutil.which("wmctrl"):
-        import subprocess
+    elif os.environ.get("DISPLAY") and shutil.which("wmctrl"):
+        # XWayland can be absent or unresponsive. Avoid blocking the UI thread.
+        query = QProcess(QCoreApplication.instance())
+        query.setProcessEnvironment(environment())
+        timer = QTimer(query)
+        timer.setSingleShot(True)
+        timer.timeout.connect(query.kill)
 
-        for row in (
-            subprocess.check_output(["wmctrl", "-lp"], timeout=2)
-            .decode(errors="replace")
-            .splitlines()
-        ):
-            fields = row.split()
-            if len(fields) > 2 and fields[2] == str(pid):
-                QProcess.startDetached("wmctrl", ["-ia", fields[0]])
-                break
+        def activate(code, status):
+            if not code and status == QProcess.NormalExit:
+                for row in bytes(query.readAllStandardOutput()).splitlines():
+                    fields = row.split(None, 3)
+                    if len(fields) > 2 and fields[2] == str(pid).encode():
+                        launch = QProcess()
+                        launch.setProcessEnvironment(environment())
+                        launch.setProgram("wmctrl")
+                        launch.setArguments(["-ia", fields[0].decode("ascii", "ignore")])
+                        launch.startDetached()
+                        break
+            query.deleteLater()
+
+        query.finished.connect(activate)
+        query.errorOccurred.connect(
+            lambda err: query.deleteLater() if err == QProcess.FailedToStart else None
+        )
+        timer.start(1500)
+        query.start("wmctrl", ["-lp"])
+
+
+def companion_format(machine, debian, fedora):
+    machine = machine.lower()
+    arm = machine in ("aarch64", "arm64")
+    if not arm and machine not in ("amd64", "x86_64"):
+        return None
+    if debian:
+        return "deb/latest/chatgpt_arm64.deb" if arm else "deb/latest/chatgpt_amd64.deb"
+    if fedora:
+        return "rpm/latest/chatgpt.aarch64.rpm" if arm else "rpm/latest/chatgpt.x86_64.rpm"
+    return None
 
 
 class Integration:
@@ -100,8 +128,6 @@ class Integration:
         proc.errorOccurred.connect(
             lambda err: finish(-1) if err == QProcess.FailedToStart else None
         )
-        from PySide6.QtCore import QTimer
-
         timer = QTimer(proc)
         timer.setSingleShot(True)
         timer.timeout.connect(proc.kill)
@@ -146,13 +172,14 @@ foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
                     ]
                 )
         else:
+            selected = Path(chosen).resolve() if chosen and Path(chosen).is_file() else None
             for exe in Path("/proc").glob("[0-9]*/exe"):
                 try:
                     if exe.stat(follow_symlinks=False).st_uid != os.getuid():
                         continue
                     target = exe.resolve(strict=True)
                     if (
-                        target.name.lower() in ("chatgpt", "codex-desktop")
+                        (target.name.lower() in ("chatgpt", "codex-desktop") or target == selected)
                         and b"--type=" not in (exe.parent / "cmdline").read_bytes()
                     ):
                         focus(int(exe.parent.name))
@@ -220,9 +247,11 @@ foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
 
         self.message("Installing ChatGPT… Follow the system prompts.")
         if WIN:
-            if shutil.which("winget"):
+            # Use the per-user Store execution alias. Never search the working directory.
+            winget = BASE / "Microsoft/WindowsApps/winget.exe"
+            if winget.is_file():
                 self.command(
-                    "winget.exe",
+                    winget,
                     [
                         "install",
                         "--id",
@@ -240,11 +269,12 @@ foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
                 )
                 self.message("Finish installing ChatGPT in Microsoft Store.")
             return
-        if Path("/etc/debian_version").exists():
-            fmt = "deb/latest/chatgpt_amd64.deb"
-        elif Path("/etc/fedora-release").exists():
-            fmt = "rpm/latest/chatgpt.x86_64.rpm"
-        else:
+        fmt = companion_format(
+            platform.machine(),
+            Path("/etc/debian_version").exists(),
+            Path("/etc/fedora-release").exists(),
+        )
+        if not fmt:
             return finish(1, "")
         dest = ROOT / Path(fmt).name
 

@@ -8,10 +8,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE unused, PWSTR command, int sho
     if (!n || n > 32600) return 1;
     // The handle lives as long as any Realm window and its managed desktop session.
     HANDLE running = CreateMutexW(NULL, FALSE, L"Local\\Realm.Native.Codex.Running");
+    if (!running) return 1;
+    // Setup holds this mutex while swapping Current. Never load a partial runtime.
+    HANDLE setup = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\Realm.Native.Codex.Setup");
+    if (setup) {
+        CloseHandle(setup);
+        CloseHandle(running);
+        MessageBoxW(NULL, L"Realm Setup is running. Open Realm after setup finishes.", L"Realm", MB_ICONINFORMATION);
+        return 32;
+    }
     *wcsrchr(root, L'\\') = 0;
     swprintf(dll, 32768, L"%ls\\python312.dll", root);
-    swprintf(entry, 32768, L"%ls\\realm.py", root);
-    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    swprintf(entry, 32768, L"%ls\\windows-entry.py", root);
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)) return 1;
+    // A different Qt installation can export incompatible plugins globally.
+    SetEnvironmentVariableW(L"QT_PLUGIN_PATH", NULL);
+    SetEnvironmentVariableW(L"QT_QPA_PLATFORM_PLUGIN_PATH", NULL);
+    SetEnvironmentVariableW(L"QT_QPA_PLATFORM", NULL);
     HMODULE python = LoadLibraryW(dll);
     int (*run)(int, wchar_t **) = python ? (void *) GetProcAddress(python, "Py_Main") : NULL;
     wchar_t *args[] = {dll, L"-I", L"-B", entry, NULL};

@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {createLiveAccounts} from "../shared/live-accounts.mjs";
+
+const id = "2235a4e3-44fe-4c74-ab75-2c90628cf45f";
+async function fixture(t) {
+  const base = await mkdtemp(join(tmpdir(), "realm-private-"));
+  t.after(() => rm(base, {recursive:true,force:true}));
+  const storage = join(base, "realm");
+  const registry = join(storage, "accounts.json");
+  const workspaceState = join(base, "workspace");
+  await mkdir(storage);
+  await mkdir(workspaceState);
+  const open = () => createLiveAccounts("unused", {storage, workspaceState});
+  return {base, storage, registry, workspaceState, open};
+}
+test("profile validation rejects invalid paths without overwriting the registry", async t => {
+  const {open, registry} = await fixture(t);
+  for (const value of ["../outside", null, {}, "first"]) {
+    const source = JSON.stringify({accounts:[{id:"first"},{id:value}]});
+    await writeFile(registry, source);
+    await assert.rejects(open(), /registry/);
+    assert.equal(await readFile(registry,"utf8"), source);
+  }
+  await writeFile(registry, '{"private":"fixture-only"');
+  await assert.rejects(open(), e => !String(e).includes("fixture-only"));
+});
+
+test("reject linked files without mutating external data", async t => {
+  const {open, registry, base} = await fixture(t);
+  const outside = join(base, "original");
+  await writeFile(outside,"untouched");
+  await link(outside,registry);
+  await assert.rejects(open(), /Unsafe/);
+  await rm(registry);
+  const live = await open();
+  const dir = await live.prepare(id);
+  await link(outside,join(dir,"state","auth.json"));
+  await assert.rejects(live.prepare(id),/Unsafe/);
+  assert.equal(await readFile(outside,"utf8"),"untouched");
+  await assert.rejects(live.prepare("../escape"), /Invalid/);
+});
+
+test("private permissions restored while workspace permissions stay unchanged",
+  {skip:process.platform === "win32"}, async t => {
+    const {storage, registry, workspaceState, open} = await fixture(t);
+    const workspace = join(workspaceState, "auth.json");
+    const content = JSON.stringify({tokens:{account_id:"fixture",access_token:"test"}});
+    await writeFile(workspace,content);
+    await chmod(workspace,0o640);
+    await writeFile(registry,JSON.stringify({accounts:[{id:"first"},{id}]}));
+    await chmod(registry,0o644);
+    await chmod(storage,0o755);
+    const live = await open();
+    const profile = await live.prepare(id);
+    const file = join(profile,"state","auth.json");
+    await writeFile(file,content);
+    await chmod(file,0o644);
+    for (const key of [id,"first"]) assert.equal((await live.credentials(key)).account_id,"fixture");
+    for (const [p, mode] of [[workspace,0o640],[file,0o600],[registry,0o600],[storage,0o700]])
+      assert.equal((await stat(p)).mode & 0o777, mode);
+    await rm(file);
+    await symlink(workspace,file);
+    await assert.rejects(live.credentials(id),/Unsafe/);
+  });

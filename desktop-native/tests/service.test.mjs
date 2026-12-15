@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { request } from "node:http";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -15,6 +16,7 @@ import {
   writeFileSync,
   readFileSync,
   chmodSync,
+  statSync,
   renameSync,
   mkdtempSync,
   rmSync,
@@ -264,6 +266,7 @@ test("parallel polling, throttle, retry, and two-step sign-out removal", async (
     ),
     3,
   );
+  assert.ok(q.states.length - n <= 8, "coalesce simultaneous loading frames");
   assert.equal(q.row(a.id).stale, true);
   assert.equal(q.row(a.id).limits[0].remaining, 76);
   assert.equal(q.row("first").updated, undefined);
@@ -298,6 +301,29 @@ test("workspace protection, managed desktop routing, in-flight switching, persis
   const info = () => JSON.parse(readFileSync(q.file("ready"), "utf8"));
   const { url, args } = info();
   assert.equal(new URL(url).hostname, "127.0.0.1");
+  const endpoint = new URL(url);
+  assert.equal((await fetch(endpoint.origin + "/models")).status, 404);
+  assert.equal(
+    (
+      await fetch(url + "/models", {
+        headers: { origin: "https://example.test" },
+      })
+    ).status,
+    404,
+  );
+  await new Promise((resolve, reject) => {
+    const probe = request(
+      { hostname: endpoint.hostname, port: endpoint.port, path: "//[" },
+      (res) => {
+        res.resume();
+        if (![400, 404].includes(res.statusCode))
+          reject(Error("Unexpected response"));
+        else resolve();
+      },
+    );
+    probe.on("error", reject);
+    probe.end();
+  });
   assert.ok(args.includes("--user-data-dir=" + join(q.root, "desktop")));
   await q.poll();
   assert.equal(q.row("first").name, workspaceEmail);
@@ -380,6 +406,12 @@ test("banked reset validation, changed balance, failed redemption, durable idemp
   ]) {
     assert.ok((await q.act("redeem", { ...request, ...change })).error);
   }
+  const pending = join(q.root, "reset-" + a.id + ".json");
+  const damaged = JSON.stringify({ ...request, key: "invalid" });
+  writeFileSync(pending, damaged);
+  assert.match((await q.act("redeem", request)).error, /last reset/);
+  assert.equal(readFileSync(pending, "utf8"), damaged);
+  rmSync(pending);
   q.scenario({ banked: 0 });
   await q.act("redeem", request);
   assert.equal(attempts().length, 0);
@@ -488,4 +520,27 @@ test("a damaged registry is preserved and startup recovers after repair", async 
   );
   await q.start();
   assert.equal(q.row("first").name, workspaceEmail);
+});
+
+test("private service files, registry projection and malformed credentials", async (t) => {
+  const q = await setup(t);
+  const a = await q.add("private@example.test");
+  await q.quit();
+  const registry = join(q.root, "accounts.json");
+  const state = JSON.parse(readFileSync(registry, "utf8"));
+  state.accounts[1].tokens = { access_token: "fixture-only" };
+  writeFileSync(registry, JSON.stringify(state));
+  const auth = join(q.root, "profiles", a.id, "state", "auth.json");
+  if (!win) {
+    assert.equal(statSync(auth).mode & 0o077, 0);
+    chmodSync(q.root, 0o755);
+  }
+  await q.start();
+  assert.equal(q.row(a.id).tokens, undefined);
+  if (!win) assert.equal(statSync(q.root).mode & 0o777, 0o700);
+  await q.act("open", { path: q.desktop });
+  writeFileSync(auth, "fixture-only");
+  assert.ok((await q.act("select", { id: a.id })).error);
+  assert.equal(q.state().selected, "first");
+  await q.close();
 });

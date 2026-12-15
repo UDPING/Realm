@@ -1,0 +1,12 @@
+{
+  "fill": {"solid": "srgb:0.973,0.969,0.949,1.000"},
+  "groups": [{
+    "layers": [{"image-name":"Mark.png","name":"Realm","glass":false,
+      "fill-specializations":[
+        {"value":{"solid":"srgb:0.070,0.075,0.085,1.000"}},
+        {"appearance":"dark","value":{"solid":"srgb:0.973,0.969,0.949,1.000"}}
+      ]}],
+    "shadow":{"kind":"neutral","opacity":0}
+  }],
+  "supported-platforms":{"squares":["macOS"]}
+}

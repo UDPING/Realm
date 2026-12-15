@@ -8,6 +8,7 @@ out=$(realpath "$2")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$source/launcher.c" "$source/launcher.rc" "$source/realm.ico" "$source/summit.bmp" "$source/windows.nsi" "$work/"
+cp "$source/windows-entry.py" "$app/windows-entry.py"
 cd "$work"
 x86_64-w64-mingw32-windres launcher.rc -O coff launcher.o
 x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -Wl,--dynamicbase,--nxcompat,--high-entropy-va launcher.c launcher.o -o "$app/Realm.exe"
@@ -35,4 +36,4 @@ with open('remove-files.nsh','w',encoding='utf8') as out:
 Path('size.nsh').write_text(f'!define KB {size//1024+1}\n')
 PY
 makensis -WX -V2 "-DPAYLOAD=$app" windows.nsi
-mv Realm-1.6.0-Windows-x64.exe "$out/"
+mv Realm-1.6.1-Windows-x64.exe "$out/"

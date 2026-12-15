@@ -39,6 +39,8 @@ def address(name):
             "https://pypi.org/pypi/" + name.split("-")[0] + "/6.8.3/json", timeout=60
         ) as r:
             return next(f["url"] for f in json.load(r)["urls"] if f["filename"] == name)
+    if name == "runtime-aarch64":
+        return "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-aarch64"
     if name == "runtime":
         return "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
     if name == "Inter-OFL.txt":

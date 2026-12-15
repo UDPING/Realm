@@ -22,13 +22,15 @@ import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
 const run = promisify(execFile);
-export const current = "1.6.0";
+export const current = "1.6.1";
 export const base = "https://github.com/UDPING/Realm/releases/";
 export const targets = {
   mac: "macOS-universal.dmg",
   windows: "Windows-x64.exe",
   deb: "Linux-amd64.deb",
   appimage: "Linux-amd64.AppImage",
+  armdeb: "Linux-arm64.deb",
+  armimage: "Linux-arm64.AppImage",
 };
 export const publicKey = await readFile(
   new URL("./public.pem", import.meta.url),
@@ -229,6 +231,10 @@ async function main() {
       root &&
       ["check", "apply"].includes(action),
   );
+  const allowed = process.platform === "linux"
+    ? (process.arch === "arm64" ? ["armimage", "armdeb"] : ["appimage", "deb"])
+    : process.platform === "darwin" ? ["mac"] : process.platform === "win32" ? ["windows"] : [];
+  requireValid(allowed.includes(target));
   const cache = join(root, "updates");
   await mkdir(cache, { recursive: true, mode: 0o700 });
   const receipt = join(cache, target + ".json");
@@ -239,11 +245,16 @@ async function main() {
   const asset = authenticate(envelope, target);
   const { name, version } = asset;
   const path = join(cache, name);
-  if (!newer(version, current)) {
-    if (version === current) {
-      await rm(path, { force: true });
-      await rm(receipt, { force: true });
+  // After a successful upgrade the previous receipt has the now-current version.
+  // Discard only its authenticated package. Never remove a pending newer one.
+  if (action === "check") {
+    const previous = await readFile(receipt).then(data => authenticate(data, target)).catch(() => null);
+    if (previous && !newer(previous.version, current)) {
+      await rm(join(cache, previous.name), {force: true});
+      await rm(receipt, {force: true});
     }
+  }
+  if (!newer(version, current)) {
     return emit({ state: "current", version: current });
   }
   if (action === "check") {
@@ -264,9 +275,9 @@ async function main() {
   requireValid(await verified(path, asset));
   if (target === "mac" && process.platform === "darwin")
     await macInstall(path, version, cache);
-  else if (target === "appimage" && process.platform === "linux")
+  else if (["appimage", "armimage"].includes(target) && process.platform === "linux")
     await replaceImage(process.env.APPIMAGE, path, asset);
-  else if (target === "deb" && process.platform === "linux") {
+  else if (["deb", "armdeb"].includes(target) && process.platform === "linux") {
     requireValid(import.meta.dirname === "/opt/realm-desktop");
     await run("/usr/bin/pkcon", ["-y", "install-local", path], {
       timeout: 900000,

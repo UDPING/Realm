@@ -1,6 +1,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -137,20 +138,66 @@ export function usageWindow(window) {
   };
 }
 
+// Only Realm-owned files are normalized. The workspace login is read-only.
+async function privateDirectory(path) {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  const info = await lstat(path);
+  if (!info.isDirectory()) throw Error('Unsafe Realm profile directory.');
+  if (process.platform === 'win32') return;
+  if (info.uid !== process.getuid()) throw Error('Unexpected Realm profile owner.');
+  if (info.mode & 0o077) {
+    const handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { await handle.chmod(0o700); } finally { await handle.close(); }
+  }
+}
+
+async function privateFile(path, parse = true) {
+  const info = await lstat(path);
+  if (!info.isFile() || info.nlink !== 1) throw Error('Unsafe Realm profile file.');
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const current = await handle.stat();
+    if (current.ino !== info.ino || current.dev !== info.dev || current.nlink !== 1)
+      throw Error('Realm profile file changed.');
+    if (process.platform !== 'win32') {
+      if (current.uid !== process.getuid()) throw Error('Unexpected Realm file owner.');
+      if (current.mode & 0o077) await handle.chmod(0o600);
+    }
+    if (parse) {
+      const raw = await handle.readFile('utf8');
+      try { return JSON.parse(raw); }
+      catch { throw Error('Unable to read saved Realm account data.'); }
+    }
+  } finally { await handle.close(); }
+}
+
+const validID = id => typeof id === 'string' && (id === 'first' || /^[a-f0-9-]{36}$/i.test(id));
+function missingOnly(error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+
 export async function createLiveAccounts(cli, {
   storage = defaultRoot, workspaceState, onLoginProgress = () => {},
   openBrowser = url => run('/usr/bin/open', [url])
 } = {}) {
   const root = storage;
-  await mkdir(root, { recursive: true, mode: 0o700 });
+  await privateDirectory(root);
+  await privateDirectory(join(root, 'profiles'));
   const registry = join(root, 'accounts.json');
   let state;
-  try { state = JSON.parse(await readFile(registry, 'utf8')); }
+  try { state = await privateFile(registry); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
     state = { active: 'first', accounts: [{ id: 'first', name: 'ChatGPT account', plan: '' }] };
   }
-  const directory = id => join(root, 'profiles', id);
+  if (!Array.isArray(state?.accounts) || state.accounts.some(row => !validID(row?.id)) ||
+      new Set(state.accounts.map(row => row.id)).size !== state.accounts.length ||
+      !state.accounts.some(row => row.id === (state.modelAccount ?? 'first')))
+    throw Error('Invalid Realm account registry.');
+  const directory = id => {
+    if (!validID(id)) throw Error('Invalid Realm profile.');
+    return join(root, 'profiles', id);
+  };
   let login;
   let pendingSave = Promise.resolve();
   const refreshes = new Map();
@@ -158,8 +205,11 @@ export async function createLiveAccounts(cli, {
   async function prepare(id) {
     const dir = directory(id);
     const env = profileEnvironment(dir);
+    await privateDirectory(dir);
     await Promise.all([env.HOME, env.CODEX_HOME, env.TMPDIR, join(dir, 'app')]
-      .map(path => mkdir(path, { recursive: true, mode: 0o700 })));
+      .map(privateDirectory));
+    await Promise.all(['config.toml', 'auth.json'].map(name =>
+      privateFile(join(env.CODEX_HOME, name), false).catch(missingOnly)));
     await writeFile(join(env.CODEX_HOME, 'config.toml'),
       'cli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n', { mode: 0o600, flag: 'wx' })
       .catch(error => { if (error.code !== 'EEXIST') throw error; });
@@ -171,7 +221,11 @@ export async function createLiveAccounts(cli, {
       const next = change(state);
       const temporary = registry + '.' + randomUUID();
       try {
-        await writeFile(temporary, JSON.stringify(next), { mode: 0o600, flag: 'wx' });
+        const file = await open(temporary, 'wx', 0o600);
+        try {
+          await file.writeFile(JSON.stringify(next));
+          await file.sync();
+        } finally { await file.close(); }
         await rename(temporary, registry);
         state = next;
       } finally {
@@ -187,7 +241,9 @@ export async function createLiveAccounts(cli, {
   }
 
   async function storedTokens(id) {
-    const auth = JSON.parse(await readFile(join(workspaceState && id === 'first' ? workspaceState : join(directory(id), 'state'), 'auth.json'), 'utf8'));
+    const auth = workspaceState && id === 'first'
+      ? JSON.parse(await readFile(join(workspaceState, 'auth.json'), 'utf8'))
+      : await privateFile(join(await prepare(id), 'state', 'auth.json'));
     if (!auth.tokens?.access_token || !auth.tokens?.account_id) throw new Error('Sign in to the selected model account.');
     return auth.tokens;
   }
@@ -314,9 +370,10 @@ export async function createLiveAccounts(cli, {
       for (const entry of entries) {
         if (!entry.isDirectory() || !/^[a-f0-9-]{36}$/i.test(entry.name) ||
           state.accounts.some(account => account.id === entry.name) || state.removedAccounts?.includes(entry.name)) continue;
-        const dir = directory(entry.name);
-        const authenticated = await readFile(join(dir, 'state', 'auth.json'), 'utf8')
-          .then(JSON.parse).then(auth => Boolean(auth.tokens?.access_token)).catch(() => false);
+        const dir = await prepare(entry.name).catch(() => null);
+        if (!dir) continue;
+        const authenticated = await privateFile(join(dir, 'state', 'auth.json'))
+          .then(auth => Boolean(auth.tokens?.access_token)).catch(() => false);
         if (!authenticated) continue;
         const server = await openServer(cli, dir);
         try {
@@ -345,7 +402,7 @@ export async function createLiveAccounts(cli, {
         progress('requesting_browser_login');
         const result = await server.request('account/login/start', { type: 'chatgpt' });
         const url = new URL(result?.authUrl);
-        if (url.protocol !== 'https:' || !['auth.openai.com', 'chatgpt.com', 'auth0.openai.com'].includes(url.hostname)) {
+        if (url.username || url.password || url.port || url.protocol !== 'https:' || !['auth.openai.com', 'chatgpt.com', 'auth0.openai.com'].includes(url.hostname)) {
           throw new Error('Codex returned an unexpected sign-in address.');
         }
         if (attempt.cancelled) return;
@@ -391,7 +448,7 @@ export async function createLiveAccounts(cli, {
           // failure can be recovered instead of silently discarding the login.
           let authenticated = false;
           try {
-            const auth = JSON.parse(await readFile(join(directory(attempt.id), 'state', 'auth.json'), 'utf8'));
+            const auth = await privateFile(join(directory(attempt.id), 'state', 'auth.json'));
             authenticated = Boolean(auth.tokens?.access_token);
           } catch {}
           if (attempt.cancelled || !authenticated) await rm(directory(attempt.id), { recursive: true, force: true });

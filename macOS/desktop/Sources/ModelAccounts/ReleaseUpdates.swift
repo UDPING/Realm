@@ -14,7 +14,7 @@ final class ReleaseUpdates {
     private(set) var working = false
     private(set) var ready = false
     private(set) var installed = false
-    private(set) var label = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
+    private(set) var label = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.1"
     private var failed = false
     private var lastCheck: Date {
         get { UserDefaults.standard.object(forKey: "updateCheckDate") as? Date ?? .distantPast }

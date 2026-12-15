@@ -18,7 +18,11 @@ stage=$(mktemp -d "$root/dist/mac/build-XXXXXX")
 app="$stage/Realm.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
 cp macOS/Info.plist "$app/"
-cp macOS/Assets/* shared/*.{mjs,js,css} updates/{update.mjs,public.pem} "$app/Resources/"
+DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" xcrun actool \
+  macOS/Assets/Realm.icon --compile "$app/Resources" --platform macosx \
+  --minimum-deployment-target 14.0 --app-icon Realm --output-partial-info-plist "$stage/icons.plist"
+test -s "$app/Resources/Assets.car" && test -s "$app/Resources/Realm.icns"
+cp macOS/Assets/*.png shared/*.{mjs,js,css} updates/{update.mjs,public.pem} "$app/Resources/"
 cp "$cache/node-v22.22.0-darwin-arm64/LICENSE" "$app/Resources/Node-LICENSE"
 lipo -create "$cache"/node-v22.22.0-darwin-{arm64,x64}/bin/node -output "$app/MacOS/node"
 cd macOS/desktop

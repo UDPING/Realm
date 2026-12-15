@@ -79,11 +79,15 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         self.setCentralWidget(self.area)
         self.setMinimumWidth(440)
         self.setMaximumWidth(760)
-        self.resize(max(440, min(760, self.prefs.value("width", 480, type=int))), 340)
+        try:
+            width = int(self.prefs.value("width", 480))
+        except (ValueError, TypeError, OverflowError):
+            width = 480
+        self.resize(max(440, min(760, width)), 340)
         self.apply_theme()
-        self.ticker(3600, self.next_sample)
-        self.ticker(3000, self.poll)
-        self.ticker(1000, self.update_clocks)
+        self.preview_timer = self.ticker(3600, self.next_sample)
+        self.poll_timer = self.ticker(3000, self.poll)
+        self.clock_timer = self.ticker(1000, self.update_clocks)
         self.keys = []
         for key, fn in [
             ("Ctrl+,", self.settings),
@@ -215,9 +219,32 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         timer = QTimer(self)
         timer.timeout.connect(fn)
         timer.start(ms)
+        return timer
+
+    def sync_timers(self):
+        visible = self.isVisible() and not self.isMinimized()
+        preview = self.page != "accounts" and self.motion and not self.paused
+        for timer, enabled in (
+            (self.preview_timer, preview),
+            (self.poll_timer, self.page != "welcome"),
+            (self.clock_timer, bool(self.timers)),
+        ):
+            if visible and enabled:
+                if not timer.isActive():
+                    timer.start()
+            else:
+                timer.stop()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        for timer in (self.preview_timer, self.poll_timer, self.clock_timer):
+            timer.stop()
+
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.sync_timers()
+        self.update_clocks()
         QTimer.singleShot(0, self.poll)
 
     def poll(self):
@@ -446,6 +473,7 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         self.area.setWidget(c)
         c.setAutoFillBackground(False)
         c.show()
+        self.sync_timers()
         if (
             self.isVisible()
             and self.y() + target + 48 > self.screen().availableGeometry().bottom()

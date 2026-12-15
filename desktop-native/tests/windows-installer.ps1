@@ -1,55 +1,91 @@
-# Run in a disposable interactive Windows test profile only. Tests use a distinct install root.
+# Use a disposable interactive Windows test profile. Never overwrite an existing installation.
 param([Parameter(Mandatory=$true)][string]$Installer,
       [Parameter(Mandatory=$true)][string]$Sha256,
-      [string]$PriorInstaller)
+      [string]$PriorInstaller,
+      [string]$PriorSha256,
+      [string]$FixtureBridge)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-$d=Join-Path $env:TEMP RealmInstallerTest160
-New-Item -Force -Type Directory $d | Out-Null
-$setup=Join-Path $d 'setup-verified.exe'
-Copy-Item -LiteralPath $Installer -Destination $setup -Force
-if ((Get-FileHash $setup).Hash -ne $Sha256) {throw 'Unexpected installer hash'}
 $key="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Realm.Native.Codex"
 $lnk=Join-Path ([Environment]::GetFolderPath('Programs')) "Realm (Codex).lnk"
-$app=Join-Path $d Application
-if (!(Test-Path $key)){
-  if ((Test-Path $lnk) -or (Test-Path $app)) {throw 'Conflicting installation'}
-  if (!$PriorInstaller) {$PriorInstaller=$setup}
-  $install=Start-Process -FilePath $PriorInstaller -ArgumentList "/S /D=$app" -Wait -PassThru
-  if ($install.ExitCode -ne 0) {throw 'Fresh install failed'}
+if ((Test-Path $key) -or (Test-Path $lnk) -or (Get-Process -Name Realm -ErrorAction SilentlyContinue)) {
+    throw 'Conflicting installation or running app. Use a disposable profile.'
 }
-$env:REALM_DATA_HOME=Join-Path $d 'Data-final'
-$env:CODEX_HOME=Join-Path $d 'Isolated-final'
-function LogText([string]$line){Write-Output $line}
-function AssertSuccess($ok,$text) { if(!$ok){throw $text}; LogText $text }
-try{
-  LogText "Start $env:USERNAME $d"
-  AssertSuccess ((Get-ItemProperty $key).InstallLocation -eq $app) 'Prior setup at test location'
-  AssertSuccess ((Get-FileHash $setup).Hash -eq $Sha256) 'Final hash matches'
-  $arg="/S /D=$app"
-  $upgrade=Start-Process -FilePath $setup -ArgumentList $arg -Wait -PassThru
-  AssertSuccess ($upgrade.ExitCode -eq 0) "Update exit $($upgrade.ExitCode)"
-  AssertSuccess ((Get-ItemProperty $key).DisplayVersion -eq '1.6.0') 'Version registered'
-  $exe=(New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
-  AssertSuccess ($exe -eq "$app\Current\Realm.exe") 'Start shortcut'
-  $p=Start-Process $exe -PassThru
-  Start-Sleep -Seconds 9
-  $p.Refresh()
-  AssertSuccess ($p.MainWindowTitle -eq 'Realm' -and $p.Responding) "Visible window $($p.MainWindowTitle)"
-  AssertSuccess (Test-Path "$env:REALM_DATA_HOME\launcher.log") "Service started"
-  AssertSuccess ($p.CloseMainWindow()) 'Quit via main window'
-  AssertSuccess ($p.WaitForExit(9000)) 'Exited'
-  AssertSuccess (Test-Path "$env:REALM_DATA_HOME\preferences.ini") 'Preference persistence'
-  $p=Start-Process $exe -PassThru
-  Start-Sleep -Seconds 6
-  AssertSuccess ($p.MainWindowTitle -eq 'Realm' -and $p.Responding) 'Relaunch'
-  AssertSuccess ($p.CloseMainWindow()) 'Second quit'
-  AssertSuccess ($p.WaitForExit(9000)) 'Second exit'
-  $uninstall=Start-Process -FilePath "$app\Current\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-  AssertSuccess ($uninstall.ExitCode -eq 0) "Uninstall exit $($uninstall.ExitCode)"
-  AssertSuccess (!(Test-Path $key)) 'Unregistered'
-  AssertSuccess (!(Test-Path $lnk)) 'Shortcut removed'
-  AssertSuccess (!(Test-Path "$app\Current\Realm.exe")) 'Executable removed'
-  AssertSuccess (Test-Path "$env:REALM_DATA_HOME\preferences.ini") 'Preferences retained'
-  LogText 'PASS'
-} catch {throw}
+$d=Join-Path $env:TEMP ("Realm QA " + [guid]::NewGuid().ToString('N'))
+New-Item -Type Directory $d | Out-Null
+$app=Join-Path $d Application
+$setup=Join-Path $d 'setup-verified.exe'
+Copy-Item -LiteralPath $Installer -Destination $setup
+if ((Get-FileHash $setup).Hash -ne $Sha256) {throw 'Unexpected installer hash'}
+$version=(Get-Item $setup).VersionInfo.ProductVersion
+if (!$version) {throw 'Installer version missing'}
+$first=$setup
+if ($PriorInstaller) {
+    $first=Join-Path $d 'prior-verified.exe'
+    Copy-Item -LiteralPath $PriorInstaller -Destination $first
+    if ((Get-FileHash $first).Hash -ne $PriorSha256) {throw 'Unexpected prior installer hash'}
+}
+$env:REALM_DATA_HOME=Join-Path $d 'Data'
+$env:CODEX_HOME=Join-Path $d 'Isolated'
+function AssertSuccess($ok,$text) { if(!$ok){throw $text}; Write-Output $text }
+function TestLaunch([string]$label,[bool]$checkLocks) {
+    $exe=(New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
+    AssertSuccess ($exe -eq "$app\Current\Realm.exe") 'Start shortcut'
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $p=Start-Process $exe -PassThru
+    do {
+        Start-Sleep -Milliseconds 100
+        $p.Refresh()
+        if ($p.HasExited) {throw "Exited before startup $($p.ExitCode)"}
+    } until (($p.MainWindowTitle -eq 'Realm' -and $p.Responding) -or $clock.ElapsedMilliseconds -gt 30000)
+    AssertSuccess ($p.MainWindowTitle -eq 'Realm' -and $p.Responding) "$label responsive in $($clock.ElapsedMilliseconds) ms"
+    Start-Sleep -Seconds 3
+    $p.Refresh()
+    AssertSuccess (Test-Path "$env:REALM_DATA_HOME\launcher.log") "$label service started, GUI working set $([math]::Round($p.WorkingSet64/1MB)) MiB"
+    if ($checkLocks) {
+        $second=Start-Process $exe -PassThru
+        AssertSuccess ($second.WaitForExit(15000) -and $second.ExitCode -eq 0) 'Second instance redirected'
+        $blocked=Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+        AssertSuccess ($blocked.ExitCode -eq 32) 'Setup blocked while Realm running'
+        $p.Refresh()
+        AssertSuccess (!$p.HasExited -and $p.Responding) 'Original session preserved'
+    }
+    AssertSuccess ($p.CloseMainWindow()) 'Quit via main window'
+    AssertSuccess ($p.WaitForExit(15000)) 'Quit completed'
+    AssertSuccess ($p.ExitCode -eq 0) "$label exit code $($p.ExitCode)"
+    AssertSuccess (Test-Path "$env:REALM_DATA_HOME\preferences.ini") 'Preference persistence'
+}
+Write-Output "Test location $d"
+$install=Start-Process $first -ArgumentList "/S /D=$app" -Wait -PassThru
+AssertSuccess ($install.ExitCode -eq 0 -and (Get-ItemProperty $key).InstallLocation -eq $app) 'Fresh install at test location'
+TestLaunch 'Fresh' $false
+$before=(Get-FileHash "$env:REALM_DATA_HOME\preferences.ini").Hash
+$upgrade=Start-Process $setup -ArgumentList '/S /UPDATE' -Wait -PassThru
+AssertSuccess ($upgrade.ExitCode -eq 0) "Update exit $($upgrade.ExitCode)"
+AssertSuccess ((Get-ItemProperty $key).DisplayVersion -eq $version) "Version $version registered"
+AssertSuccess ((Get-FileHash "$env:REALM_DATA_HOME\preferences.ini").Hash -eq $before) 'Preferences preserved through update'
+TestLaunch 'Updated' $true
+TestLaunch 'Relaunch' $false
+if ($FixtureBridge) {
+    # Run the exact packaged modules with disposable upstream peers and no installed tools.
+    $env:REALM_STAGE="$app\Current"
+    $env:PATH="$env:REALM_STAGE;$env:PATH"
+    New-Item -Type Directory "$d\tests" | Out-Null
+    Copy-Item -LiteralPath $FixtureBridge -Destination "$d\tests\fixture-windows.exe"
+    Copy-Item "$PSScriptRoot\fixture-*.cjs","$PSScriptRoot\fixture-upstream.mjs","$PSScriptRoot\service.test.mjs" "$d\tests"
+    Copy-Item "$PSScriptRoot\..\..\updates\update.test.mjs","$env:REALM_STAGE\service.mjs","$env:REALM_STAGE\update.mjs","$env:REALM_STAGE\public.pem" $d
+    & "$env:REALM_STAGE\node.exe" --test "$d\tests\service.test.mjs" "$d\update.test.mjs"
+    AssertSuccess ($LASTEXITCODE -eq 0) 'Service and updater suite'
+    & "$env:REALM_STAGE\python.exe" -IB "$PSScriptRoot\gui.py" "$d\screens"
+    AssertSuccess ($LASTEXITCODE -eq 0) 'Widget suite'
+    & "$env:REALM_STAGE\python.exe" -IB "$PSScriptRoot\startup.py"
+    AssertSuccess ($LASTEXITCODE -eq 0) 'Startup suite'
+}
+$uninstall=Start-Process "$app\Current\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+AssertSuccess ($uninstall.ExitCode -eq 0) "Uninstall exit $($uninstall.ExitCode)"
+AssertSuccess (!(Test-Path $key)) 'Unregistered'
+AssertSuccess (!(Test-Path $lnk)) 'Shortcut removed'
+AssertSuccess (!(Test-Path "$app\Current\Realm.exe")) 'Executable removed'
+AssertSuccess (Test-Path "$env:REALM_DATA_HOME\preferences.ini") 'Preferences retained'
+Remove-Item -LiteralPath $d -Recurse -Force
+Write-Output 'PASS'

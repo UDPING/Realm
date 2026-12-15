@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+root=$(dirname "$(readlink -f "$0")")
+# Wayland resolves icons by desktop ID outside of the AppImage mount.
+# Publish only our own icon association. Never replace a user launcher or store
+# the temporary mount path in a desktop file.
+register_icon() (
+    data=${XDG_DATA_HOME:-"$HOME/.local/share"}
+    case "$data" in /*) ;; *) return 1 ;; esac
+    apps="$data/applications"
+    entry="$apps/realm-native.desktop"
+    marker='# Realm portable icon association'
+    if [ -e "$entry" ]; then
+        grep -qxF "$marker" "$entry" || return 0
+    elif [ -e /usr/share/applications/realm-native.desktop ]; then
+        return 0
+    fi
+    mkdir -p "$apps" || return 1
+    for size in 48 128 256 512; do
+        icons="$data/icons/hicolor/${size}x${size}/apps"
+        source="$root/usr/share/icons/hicolor/${size}x${size}/apps/realm-native.png"
+        target="$icons/realm-native.png"
+        cmp -s "$source" "$target" && continue
+        mkdir -p "$icons" || return 1
+        tmp=$(mktemp "$icons/.realm-XXXXXX") || return 1
+        if ! cp "$source" "$tmp" || ! mv -fT "$tmp" "$target"; then
+            rm -f "$tmp"
+            return 1
+        fi
+    done
+    # Desktop Exec has its own quoting and field-code grammar. Decline
+    # ambiguous filenames instead of interpolating them into a launcher.
+    case "$APPIMAGE$data" in
+        *[!a-zA-Z0-9_./\ +@-]*) return 0 ;;
+    esac
+    tmp=$(mktemp "$apps/.realm-XXXXXX") || return 1
+    icon=realm-native
+    {
+        printf '%s\n' '[Desktop Entry]' "$marker" 'Type=Application' 'Name=Realm' \
+            "Icon=$icon" 'StartupWMClass=realm-native' 'Categories=Utility;' 'Terminal=false'
+        printf 'Exec="%s"\nTryExec=%s\n' "$APPIMAGE" "$APPIMAGE"
+    } > "$tmp" || { rm -f "$tmp"; return 1; }
+    if [ -f "$entry" ] && grep -qxF "$marker" "$entry"; then
+        cmp -s "$tmp" "$entry" || mv -fT "$tmp" "$entry"
+    else
+        ln -T "$tmp" "$entry"
+    fi
+    rm -f "$tmp"
+)
+if [ -n "${APPIMAGE:-}" ] && [ -n "${HOME:-}" ]; then
+    register_icon || :
+fi
+exec "$root/usr/bin/Realm" "$@"

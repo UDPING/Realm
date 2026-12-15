@@ -45,7 +45,15 @@ export async function startModelGateway({ selected, credentials, onResponse, onC
   }
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://127.0.0.1');
+    // Accept only local origin-form targets, before attempting URL parsing.
+    // Browser requests and malformed targets must never reach the account reader.
+    if (req.headers.origin || req.headers['sec-fetch-site'] === 'cross-site' ||
+        !req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
+      return reject(res, 404, 'Unknown endpoint.');
+    }
+    let url;
+    try { url = new URL(req.url, 'http://127.0.0.1'); }
+    catch { return reject(res, 400, 'Invalid request target.'); }
     const supplied = Buffer.from(url.pathname.slice(1, secret.length + 1));
     if (supplied.length !== secret.length || !timingSafeEqual(supplied, Buffer.from(secret))) {
       return reject(res, 404, 'Unknown endpoint.');
@@ -82,7 +90,7 @@ export async function startModelGateway({ selected, credentials, onResponse, onC
           name.startsWith('x-ratelimit-') || name.startsWith('x-codex-')) returned[name] = value;
       }
       res.writeHead(upstream.status, returned);
-      if (upstream.body && upstream.ok && route === '/responses') {
+      if (onCompleted && upstream.body && upstream.ok && route === '/responses') {
         await pipeline(Readable.fromWeb(upstream.body), observeCompletion(() => onCompleted?.({ id })), res);
       } else if (upstream.body) {
         await pipeline(Readable.fromWeb(upstream.body), res);

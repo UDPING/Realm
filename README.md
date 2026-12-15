@@ -15,10 +15,11 @@ Realm lets you see which Codex account has room for another request. Compare fiv
 
 | Platform | Installer | Requirements |
 | --- | --- | --- |
-| macOS | [Universal DMG](https://github.com/UDPING/Realm/releases/download/v1.6.0/Realm-1.6.0-macOS-universal.dmg) | macOS 14 or later, Apple silicon or Intel |
-| Windows | [Windows Setup](https://github.com/UDPING/Realm/releases/download/v1.6.0/Realm-1.6.0-Windows-x64.exe) | Windows 10 or 11, x64 |
-| Ubuntu & Debian | [Debian package](https://github.com/UDPING/Realm/releases/download/v1.6.0/Realm-1.6.0-Linux-amd64.deb) | amd64, glibc 2.36 or later |
-| Linux portable | [AppImage](https://github.com/UDPING/Realm/releases/download/v1.6.0/Realm-1.6.0-Linux-amd64.AppImage) | x86-64, glibc 2.36 or later, AppImage support |
+| macOS | [Universal DMG](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-macOS-universal.dmg) | macOS 14 or later, Apple silicon or Intel |
+| Windows | [Windows Setup](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Windows-x64.exe) | Windows 10 or 11, x64 |
+| Ubuntu & Debian | [Debian package](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Linux-amd64.deb) | amd64, glibc 2.36 or later |
+| Linux portable | [AppImage](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Linux-amd64.AppImage) | x86-64, glibc 2.36 or later, AppImage support |
+| Linux ARM64 | [Debian package](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Linux-arm64.deb) · [AppImage](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Linux-arm64.AppImage) | aarch64, glibc 2.39 or later |
 
 Realm includes its runtimes. Online features require a compatible ChatGPT desktop app with Codex and a signed-in account. These builds are independent community software. The Mac app is ad hoc signed and the Windows installer is unsigned. Your OS may restrict installation. [Read the release checks](docs/VALIDATION.md) before using real accounts.
 

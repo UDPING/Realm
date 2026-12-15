@@ -9,9 +9,12 @@ mac = source.parent / "shared"
 cache, out = map(lambda p: Path(p).resolve(), sys.argv[1:3])
 platform = sys.argv[3]
 win = platform == "win32"
+arch = "arm64" if platform == "linux-arm64" else "x64"
+if arch == "arm64":
+    platform = "linux"
 ext = ".exe" if win else ""
 if platform not in {"linux", "win32"}:
-    raise ValueError("Platform must be linux or win32")
+    raise ValueError("Platform must be linux, linux-arm64 or win32")
 if out.exists() and any(out.iterdir()):
     raise ValueError("Use an empty staging directory")
 out.mkdir(exist_ok=True, parents=True)
@@ -49,7 +52,7 @@ for f in [
     "Qt-notices.txt",
 ]:
     shutil.copy2(verify(cache / f), out)
-with tarfile.open(verify(cache / f"openai-codex-0.171.0-{platform}-x64.tgz")) as tf:
+with tarfile.open(verify(cache / f"openai-codex-0.171.0-{platform}-{arch}.tgz")) as tf:
     for item in tf:
         path = Path(item.name)
         if path.parent.name == "bin" and (
@@ -103,10 +106,10 @@ if win:
                 ):
                     z.extract(name, out)
 else:
-    with tarfile.open(verify(cache / "node-v22.22.0-linux-x64.tar.xz")) as tf:
+    with tarfile.open(verify(cache / f"node-v22.22.0-linux-{arch}.tar.xz")) as tf:
         for name in ["bin/node", "LICENSE"]:
             extract(
                 tf,
-                tf.getmember("node-v22.22.0-linux-x64/" + name),
+                tf.getmember(f"node-v22.22.0-linux-{arch}/" + name),
                 out / ("node" if name == "bin/node" else "node-LICENSE"),
             )

@@ -2,12 +2,13 @@
 
 import json
 import os
+import platform
 import sys
 import time
 from PySide6.QtCore import QProcess, QTimer
 from integration import BIN, NODE, ROOT, WIN, environment
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 
 
 class Updates:
@@ -15,9 +16,13 @@ class Updates:
         self.update_job = None
         self.update_state = "idle"
         self.update_label = VERSION
-        self.update_target = (
-            "windows" if WIN else "appimage" if os.environ.get("APPIMAGE") else "deb"
-        )
+        portable = bool(os.environ.get("APPIMAGE"))
+        if WIN:
+            self.update_target = "windows"
+        elif platform.machine().lower() in ("arm64", "aarch64"):
+            self.update_target = "armimage" if portable else "armdeb"
+        else:
+            self.update_target = "appimage" if portable else "deb"
         self.pending_version = ""
         self.manual_update = False
         self.update_enabled = self.prefs.value("updates", True, type=bool)
@@ -53,7 +58,7 @@ class Updates:
             if (
                 not WIN
                 and self.safe_update()
-                and (self.update_target != "deb" or self.isActiveWindow())
+                and (self.update_target not in ("deb", "armdeb") or self.isActiveWindow())
             ):
                 self.run_update("apply")
             return
