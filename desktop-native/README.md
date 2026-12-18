@@ -66,6 +66,8 @@ sh packaging/windows-build.sh "$work/win32" "$work/release"
 
 For Linux ARM64, run the build on an Ubuntu 24.04 ARM64 host. Substitute `libpython3.12` and `libgtk-3-0t64` for the corresponding Debian packages. Omit NSIS and MinGW and skip both Windows commands. Use `linux-arm64` as the last argument to `stage.py`. The packaging script selects the corresponding AppImage runtime and Debian architecture automatically. The ARM64 Qt wheel requires glibc 2.39 or newer.
 
+Before creating either Linux package, the build checks the required glibc symbol versions in the staged ELF binaries. A higher requirement fails the build and lists the affected files. Rebuild on the target distribution to retain compatibility. You can repeat this check on an extracted package with `python3 packaging/check_glibc.py /path/to/extracted/package 2.39` for ARM64 or `2.36` for amd64.
+
 The fetch script verifies the checked-in hashes. The AppImage continuous runtime may change upstream. Keep a verified copy of `$work/cache/runtime` for repeat builds. If the upstream continuous build changes, review the new runtime before updating its pinned digest. The Windows distribution uses the embedded 64-bit Python 3.12.10 runtime. Icons, the Summit installer bitmap and static weights derived from Inter ship in the source tree. The build does not need Apple's fonts or SF Symbols.
 
 ### Validation
@@ -73,6 +75,7 @@ The fetch script verifies the checked-in hashes. The AppImage continuous runtime
 Run the following after staging. The UI tests use temporary directories. The service tests substitute isolated CLI, desktop and upstream peers, including reset and cancellation scenarios. Use a disposable desktop for installer testing.
 
 ```sh
+python tests/check-glibc.py
 python tests/linux-integration.py
 "$work/linux/node" --test tests/download.test.mjs
 cp tests/gui.py tests/startup.py "$work/linux/"
@@ -82,6 +85,8 @@ REALM_STAGE="$work/linux" "$work/linux/node" --test tests/service.test.mjs
 # After installing the Debian package in a disposable guest, as a regular user
 xvfb-run -a bash tests/linux-package.sh "$work/package-check" /opt/realm-desktop/Realm
 ```
+
+For a separate sign-in smoke test, run `"$work/linux/node" tests/sign-in-smoke.mjs "$work/linux"` or use the equivalent staged Windows paths with `node.exe`. The test starts the real bundled CLI in a temporary profile. It checks the sign-in URL, cancels before opening a browser and verifies cleanup. It never submits credentials or prints the sign-in link.
 
 On Windows copy the GUI and startup tests next to the staged payload and run with its python.exe. For service tests build the native fixture using Go with `GOOS=windows GOARCH=amd64 go build -o tests/fixture-windows.exe tests/fixture-windows.go`. Set REALM_STAGE to the Windows staging directory and run its node.exe with `--test tests/service.test.mjs`. Run tests/windows-installer.ps1 only in an isolated interactive test account, providing -Installer and -Sha256. The script installs, replaces and uninstalls the test app.
 

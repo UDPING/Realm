@@ -15,12 +15,18 @@
 
 | Environment | Verified | Outstanding |
 | --- | --- | --- |
-| Mac, Apple silicon | 14 Swift tests, 14 Node tests, 11 isolated service tests with bundled Node 22.22.0, universal slices, signature and mounted DMG checks | Intel hardware, clean-machine upgrade, live managed desktop switching |
+| Mac, Apple silicon | 14 Swift tests, 14 Node tests, 11 isolated service tests with bundled Node 22.22.0, universal slices, signature and mounted DMG checks, truncated download rejection and isolated 1.6.0 upgrade with a temporary test key | Intel hardware, clean-machine upgrade, live managed desktop switching |
 | Mac, installed Codex | Three foreground checks retained the original process. Three authorized read-only identity, usage and catalog probes succeeded. Three isolated gateway catalog requests returned 200. Credential files and registry compared equal before and after. Sign-in link creation and cancellation left no temporary profile. | Completed browser authorization, real inference with a newly selected account |
-| Windows 11 Arm, Parallels, x64 translation | Installation, same-version replacement, launch, preferences, uninstall, 15 service and updater tests, two activation tests, GUI and startup. Three restores of the same real Codex process took 46–47 ms at 25 ms polling resolution. | Windows 10, native x64 hardware, signed-in switching and updates to a higher version |
-| Fedora Arm, Parallels, Hyprland | Source build with guest Qt, four integration tests, 11 service tests, GUI suite, manual launch, layout, empty state, settings and exit. Installed desktop companion and verified its RPM against the vendor key in an isolated database. Three live window transfers returned focus to the expected Codex PID. | Browser sign-in with a working desktop portal, final Debian and AppImage packages on both architectures, fresh install and upgrade |
+| Windows 11 Arm, Parallels, x64 translation | Installation, same-version replacement, launch, preferences, uninstall, 15 service and updater tests, two activation tests, GUI and startup. The packaged CLI generated a sign-in link and cancelled cleanly in an isolated profile. Three restores of the same real Codex process took 46–47 ms at 25 ms polling resolution. | Windows 10, native x64 hardware, signed-in switching and updates to a higher version |
+| Fedora Arm, Parallels, Hyprland | Source build with guest Qt, four integration tests, 11 service tests, GUI suite, manual launch, layout, empty state, settings and exit. Installed desktop companion and verified its RPM against the vendor key in an isolated database. Three live window transfers returned focus to the expected Codex PID. The private AppImage passed launch, Mono persistence, restart, focus, clean exit, isolated icon registration, real sign-in link generation and cancellation. | Desktop shell icon rendering, browser authorization with a working desktop portal, final Debian and AppImage packages on both architectures, fresh install and upgrade |
 
 The current Hyprland dispatcher uses Lua. Its replacement was exercised against a live Wayland window after the older command failed. The Windows test binary predates this Linux-only dispatcher change. Rebuild all targets together before publication.
+
+## Package compatibility
+
+The private Fedora ARM64 AppImage requires glibc 2.44. The packaging check identified four incompatible libraries for Ubuntu 24.04 ARM64. The math extension and SQLite require 2.44, and GLib and Pixman require 2.43. Keep this build off the public update channel. The same check accepted the published 1.6.1 amd64 and arm64 Debian package contents at their respective 2.36 and 2.39 minimum versions.
+
+To exercise the Mac updater, run `node tests/mac-upgrade.mjs <older-app> <candidate-dmg> <candidate-app>` with trusted local artifacts. The test checks the application signatures, copies the old app into a temporary directory, and creates a temporary verification key for that copy. It verifies that a truncated package leaves the old version intact and that a successful upgrade restores the packaged public key.
 
 ## Measurements
 
