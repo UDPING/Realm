@@ -38,14 +38,7 @@ struct UsageGauge: View {
 
     private func arcColor(_ half: LimitArc, remaining: Int) -> Color {
         guard mono else { return remaining <= 10 ? LitePalette.low(scheme) : tint }
-        switch half {
-        case .hourly:
-            return scheme == .dark ? Color(red: 245/255, green: 226/255, blue: 168/255)
-                                   : Color(red: 128/255, green: 87/255, blue: 18/255)
-        case .weekly:
-            return scheme == .dark ? Color(red: 184/255, green: 176/255, blue: 1)
-                                   : Color(red: 94/255, green: 77/255, blue: 155/255)
-        }
+        return half.tint(in: scheme)
     }
 
     private func arc(_ half: LimitArc, window: CodexController.Usage.Window?, opacity: Double) -> some View {
@@ -67,6 +60,17 @@ struct UsageGauge: View {
 // SwiftUI circles begin at the right edge and trace clockwise. Keep both left endpoints fixed.
 enum LimitArc {
     case hourly, weekly
+
+    func tint(in scheme: ColorScheme) -> Color {
+        switch self {
+        case .hourly:
+            return scheme == .dark ? Color(red: 245/255, green: 226/255, blue: 168/255)
+                                   : Color(red: 128/255, green: 87/255, blue: 18/255)
+        case .weekly:
+            return scheme == .dark ? Color(red: 184/255, green: 176/255, blue: 1)
+                                   : Color(red: 94/255, green: 77/255, blue: 155/255)
+        }
+    }
 
     func range(remaining: Int) -> ClosedRange<CGFloat> {
         let length = 0.46 * CGFloat(min(100, max(0, remaining))) / 100

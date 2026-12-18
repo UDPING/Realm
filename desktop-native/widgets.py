@@ -14,6 +14,7 @@ CENTER = Qt.AlignCenter
 PATHS = {
     "autoOn": "M8 5H16A7 7 0 0 1 16 19H8A7 7 0 0 1 8 5 M19 12A3 3 0 1 1 13 12A3 3 0 1 1 19 12M17 12H15",
     "autoOff": "M8 5H16A7 7 0 0 1 16 19H8A7 7 0 0 1 8 5 M11 12A3 3 0 1 1 5 12A3 3 0 1 1 11 12",
+    "link": "M10 13Q13 16 16 13L20 9A4.25 4.25 0 0 0 14 3L11 6M14 11Q11 8 8 11L4 15A4.25 4.25 0 0 0 10 21L13 18",
     "add": "M12 4V20M4 12H20",
     "find": "M16 16L21 21M17 10A7 7 0 1 1 3 10A7 7 0 0 1 17 10",
     "settings": "M9 4L10 2H14L15 4L17 5L19 4L21 7L20 10L22 11V14L20 15L19 17L19.5 19L16 21L14 20L12 22L9 21L8 19L5 19L3 16L4 14L2 13V10L4 9L4 6L7 4Z M16 12A4 4 0 1 1 8 12A4 4 0 0 1 16 12",
@@ -89,7 +90,7 @@ class Palette:
             self.soft,
         ) = (
             (
-                "#1c1c1e",
+                "#111111",
                 "#303033",
                 "#e3e3e5",
                 "#a2a2a6",
@@ -237,7 +238,12 @@ class Button(QPushButton):
         super().__init__(text, parent)
         color = theme.bg if primary else theme.sub if quiet else theme.ink
         if symbol:
-            self.setIcon(icon(symbol, color))
+            glyph = icon(symbol, color)
+            if primary:
+                # Qt's synthesized disabled icon can disappear on the dimmed fill.
+                glyph = QIcon(glyph)
+                glyph.addPixmap(icon(symbol, color).pixmap(72, 72), QIcon.Disabled)
+            self.setIcon(glyph)
             self.setIconSize(QSize(ico, ico))
         if tip:
             self.setToolTip(tip)

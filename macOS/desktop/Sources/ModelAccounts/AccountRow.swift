@@ -69,7 +69,7 @@ struct AccountRow: View {
     }
 
     static func detailHeight(_ snapshot: CodexController.Usage?) -> CGFloat {
-        (snapshot?.banked ?? 0) > 0 ? 126 : 78
+        (snapshot?.banked ?? 0) > 0 ? 140 : 92
     }
 
     private func ready(_ credit: CodexController.Usage) -> Bool {
@@ -110,8 +110,10 @@ struct AccountRow: View {
                             }
                         }.font(.system(size: 11))
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    reading("5-hour")
-                    reading("Weekly")
+                    if !expanded {
+                        reading("5-hour")
+                        reading("Weekly")
+                    }
                 }.frame(height: height).contentShape(Rectangle())
             }
             .buttonStyle(LiteAccountStyle())
@@ -129,28 +131,42 @@ struct AccountRow: View {
         .padding(.leading, 10).padding(.trailing, 5).frame(height: height)
     }
 
+    private func limitColumn(_ label: String, symbol: String, tint: Color) -> some View {
+        let window = windows.first { $0.label == label }
+        let time = window?.reset ?? ""
+        let renewal = !time.isEmpty ? "Resets \(time)" : window == nil ? "Unavailable" : "Time unavailable"
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .foregroundStyle(mono && !stale && window != nil ? tint : Color.secondary)
+                Text(label).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                reading(label)
+            }
+            .font(.system(size: 12, weight: .medium))
+            Text(renewal)
+                .font(.system(size: 12)).monospacedDigit()
+                .foregroundStyle(stale || time.isEmpty ? Color.secondary : .primary)
+                .lineLimit(1).minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .help(renewal)
+    }
+
     private var detailPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                ForEach(Array(windows.enumerated()), id: \.offset) { index, window in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label(window.label, systemImage: window.label == "Weekly" ? "calendar" : "clock")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                        Text(window.reset.isEmpty ? "Time unavailable" : window.reset)
-                            .fontWeight(.medium).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .help("\(window.label) limit renews automatically")
-                    if index + 1 < windows.count {
-                        Rectangle().fill(LitePalette.separator(scheme)).frame(width: 1, height: 26)
-                    }
-                }
-                if windows.isEmpty {
+            Rectangle().fill(LitePalette.separator(scheme)).frame(height: 1)
+            HStack(spacing: 16) {
+                if windows.isEmpty || signedOut {
                     Text(signedOut ? "Sign-in expired" : refreshing ? "Loading limits…" : "Limits unavailable")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                } else {
+                    limitColumn("5-hour", symbol: "clock", tint: LimitArc.hourly.tint(in: scheme))
+                    Rectangle().fill(LitePalette.separator(scheme)).frame(width: 1, height: 30)
+                    limitColumn("Weekly", symbol: "calendar", tint: LimitArc.weekly.tint(in: scheme))
                 }
-            }.frame(height: 40)
+            }.frame(height: 54)
             if let snapshot, let count = snapshot.banked, count > 0 {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.counterclockwise.circle")
@@ -167,24 +183,25 @@ struct AccountRow: View {
                     resetControl(snapshot, count)
                 }.frame(height: 48)
             }
+            Rectangle().fill(LitePalette.separator(scheme)).frame(height: 1)
             HStack(spacing: 4) {
                 Group {
                     if let message { Text(message) }
                     else if stale { Text("Refresh failed · Retrying automatically") }
                     else if let updatedAt { Text("Updated \(updatedAt, style: .time)") }
-                    else if signedOut && removable { Text("Checking sign-out before removal") }
-                }.foregroundStyle(.secondary).font(.caption)
-                Spacer()
+                    else if signedOut { Text("Sign in again to refresh limits") }
+                }.foregroundStyle(.secondary).font(.system(size: 11)).lineLimit(2)
+                Spacer(minLength: 4)
                 if removable {
                     Button(role: .destructive, action: remove) {
-                        Image(systemName: "trash").frame(width: 26, height: 26)
+                        Image(systemName: "trash").frame(width: 28, height: 28)
                     }.buttonStyle(LiteAccountStyle()).foregroundStyle(.secondary)
                     .disabled(!canManage || refreshing).help("Remove account…").accessibilityLabel("Remove account")
                 }
-            }.frame(height: 30)
+            }.frame(height: 36)
         }
         .font(.system(size: 12))
-        .padding(.leading, 60).padding(.trailing, 16).padding(.bottom, 8)
+        .padding(.horizontal, 16)
     }
 
     @ViewBuilder private func resetControl(_ snapshot: CodexController.Usage, _ count: Int) -> some View {
@@ -219,7 +236,8 @@ struct AccountRow: View {
     private func reading(_ label: String) -> some View {
         let amount = windows.first { $0.label == label }?.remaining
         return Text(amount.map { "\($0)%" } ?? "—")
-            .font(.system(size: 12, weight: .medium)).monospacedDigit().frame(width: 44, alignment: .trailing)
+            .font(.system(size: expanded ? 16 : 12, weight: expanded ? .semibold : .medium))
+            .monospacedDigit().frame(width: expanded ? 56 : 44, alignment: .trailing)
             .foregroundStyle(stale || amount == nil ? Color.secondary : (amount ?? 100) <= 10 ? LitePalette.low(scheme) : .primary)
             .accessibilityLabel("\(label) remaining, " + (amount.map { "\($0)%" } ?? "unavailable"))
     }

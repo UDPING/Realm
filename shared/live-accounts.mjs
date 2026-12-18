@@ -1,5 +1,5 @@
 import { spawn, execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -74,6 +74,7 @@ async function openServer(cli, directory, overrides = [], environment = profileE
       const error = new Error('Codex account request failed (' + String(message.error.code ?? 'unknown') + ').');
       error.code = message.error.code;
       error.signInRequired = /refresh.token.{0,50}(revoked|expired|reused|invalidated)|session has expired/i.test(message.error.message ?? '');
+      error.revoked = /refresh.token.{0,50}(revoked|reused|invalidated)/i.test(message.error.message ?? '');
       entry.reject(error);
     }
     else entry.resolve(message.result);
@@ -172,13 +173,20 @@ async function privateFile(path, parse = true) {
 }
 
 const validID = id => typeof id === 'string' && (id === 'first' || /^[a-f0-9-]{36}$/i.test(id));
+function binding(tokens) {
+  if (!tokens?.account_id || typeof tokens.account_id !== 'string') throw Error('Sign in to this account again.');
+  return createHash('sha256').update(tokens.account_id).digest('hex');
+}
+
 function missingOnly(error) {
   if (error.code !== 'ENOENT') throw error;
 }
 
 export async function createLiveAccounts(cli, {
   storage = defaultRoot, workspaceState, onLoginProgress = () => {},
-  openBrowser = url => run('/usr/bin/open', [url])
+  openBrowser = url => run('/usr/bin/open', [url]).catch(() => {
+    throw Error('Could not open the browser. Try Add Account in Realm.');
+  })
 } = {}) {
   const root = storage;
   await privateDirectory(root);
@@ -190,7 +198,10 @@ export async function createLiveAccounts(cli, {
     if (error.code !== 'ENOENT') throw error;
     state = { active: 'first', accounts: [{ id: 'first', name: 'ChatGPT account', plan: '' }] };
   }
-  if (!Array.isArray(state?.accounts) || state.accounts.some(row => !validID(row?.id)) ||
+  if (!Array.isArray(state?.accounts) || !state.accounts.some(row => row?.id === 'first') ||
+      (state.removedAccounts !== undefined && (!Array.isArray(state.removedAccounts) ||
+        state.removedAccounts.some(id => !validID(id) || id === 'first'))) ||
+      state.accounts.some(row => !validID(row?.id)) ||
       new Set(state.accounts.map(row => row.id)).size !== state.accounts.length ||
       !state.accounts.some(row => row.id === (state.modelAccount ?? 'first')))
     throw Error('Invalid Realm account registry.');
@@ -201,6 +212,7 @@ export async function createLiveAccounts(cli, {
   let login;
   let pendingSave = Promise.resolve();
   const refreshes = new Map();
+  const limitReads = new Map();
 
   async function prepare(id) {
     const dir = directory(id);
@@ -237,14 +249,22 @@ export async function createLiveAccounts(cli, {
   }
 
   function snapshot() {
-    return { active: state.active, accounts: state.accounts };
+    return { active: state.active, accounts: state.accounts.map(({ id, name, plan }) => ({ id, name, plan })) };
   }
 
-  async function storedTokens(id) {
+  async function workspaceAuth() {
+    const raw = await readFile(join(workspaceState, 'auth.json'), 'utf8');
+    try { return JSON.parse(raw); }
+    catch { throw Error('Unable to read the Codex workspace sign-in.'); }
+  }
+
+  async function storedTokens(id, prepared) {
     const auth = workspaceState && id === 'first'
-      ? JSON.parse(await readFile(join(workspaceState, 'auth.json'), 'utf8'))
-      : await privateFile(join(await prepare(id), 'state', 'auth.json'));
+      ? await workspaceAuth()
+      : await privateFile(join(prepared ?? await prepare(id), 'state', 'auth.json'));
     if (!auth.tokens?.access_token || !auth.tokens?.account_id) throw new Error('Sign in to the selected model account.');
+    const expected = state.accounts.find(row => row.id === id)?.binding;
+    if (expected && expected !== binding(auth.tokens)) throw Error('Account identity changed. Sign in again.');
     return auth.tokens;
   }
 
@@ -268,13 +288,17 @@ export async function createLiveAccounts(cli, {
     if (!state.accounts.some(account => account.id === id)) throw new Error('Unknown model account.');
     const workspace = workspaceState && id === 'first';
     const dir = workspace ? await mkdtemp(join(tmpdir(), 'realm-account-reader-')) : await prepare(id);
+    if (!workspace && state.accounts.find(row => row.id === id)?.binding) {
+      try { await storedTokens(id, dir); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
     let server;
     try {
       const environment = profileEnvironment(dir);
       if (workspace) {
         await Promise.all([environment.HOME, environment.CODEX_HOME, environment.TMPDIR]
           .map(path => mkdir(path, { mode: 0o700 })));
-        const auth = JSON.parse(await readFile(join(workspaceState, 'auth.json'), 'utf8'));
+        const auth = await workspaceAuth();
         // This read-only helper must neither join the desktop enrollment nor rotate its OAuth session.
         if (auth.tokens) auth.tokens.refresh_token = '';
         await writeFile(join(environment.CODEX_HOME, 'auth.json'), JSON.stringify(auth), { mode: 0o600 });
@@ -289,23 +313,36 @@ export async function createLiveAccounts(cli, {
     }
   }
 
+  async function remember(id, name, plan) {
+    const account = state.accounts.find(row => row.id === id);
+    if (!account || !name || typeof name !== 'string') return;
+    const identity = { name, plan: typeof plan === 'string' ? plan : '' };
+    if (identity.name !== account.name || identity.plan !== account.plan) {
+      await save(current => ({
+        ...current,
+        accounts: current.accounts.map(row => row.id === id ? { ...row, ...identity } : row)
+      }));
+    }
+  }
+
   return {
+    remember,
     prepare,
     withAccountReader,
     signInName,
     snapshot,
     async readActive(id = state.active) {
-      return withAccountReader(id, [], async server => {
+      if (limitReads.has(id)) return limitReads.get(id);
+      const pending = withAccountReader(id, [], async server => {
         const identity = normalizeAccount(await server.request('account/read', { refreshToken: false }));
-        const account = state.accounts.find(row => row.id === id);
         if (!identity) return { limits: [], signedIn: false };
-        if (identity.name !== account.name || identity.plan !== account.plan) {
-          await save(current => ({ ...current, accounts: current.accounts.map(row => row.id === id ? { id, ...identity } : row) }));
-        }
+        await remember(id, identity.name, identity.plan);
         const result = await server.request('account/rateLimits/read');
         const limits = result?.rateLimitsByLimitId?.codex ?? result?.rateLimits;
         return { limits: [usageWindow(limits?.primary), usageWindow(limits?.secondary)].filter(Boolean), signedIn: true };
-      });
+      }).finally(() => limitReads.delete(id));
+      limitReads.set(id, pending);
+      return pending;
     },
     get modelAccount() {
       return state.modelAccount ?? 'first';
@@ -347,18 +384,22 @@ export async function createLiveAccounts(cli, {
       });
     },
     async selectModel(id) {
-      if (!state.accounts.some(account => account.id === id)) throw new Error('Account is unavailable.');
-      await save(current => ({ ...current, modelAccount: id }));
+      await save(current => {
+        if (!current.accounts.some(account => account.id === id)) throw new Error('Account is unavailable.');
+        return { ...current, modelAccount: id };
+      });
     },
     async removeAccount(id) {
-      if (id === 'first') throw new Error('The workspace account stays connected to Codex.');
-      if (!state.accounts.some(account => account.id === id)) throw new Error('Account is unavailable.');
-      await save(current => ({
-        ...current,
-        modelAccount: current.modelAccount === id ? 'first' : current.modelAccount,
-        accounts: current.accounts.filter(account => account.id !== id),
-        removedAccounts: [...new Set([...(current.removedAccounts ?? []), id])]
-      }));
+      await save(current => {
+        if (id === 'first') throw new Error('The workspace account stays connected to Codex.');
+        if (current.modelAccount === id) throw new Error('Switch accounts before removing this one.');
+        if (!current.accounts.some(account => account.id === id)) throw new Error('Account is unavailable.');
+        return {
+          ...current,
+          accounts: current.accounts.filter(account => account.id !== id),
+          removedAccounts: [...new Set([...(current.removedAccounts ?? []), id])]
+        };
+      });
     },
     async recoverLogins() {
       const profiles = join(root, 'profiles');
@@ -375,19 +416,23 @@ export async function createLiveAccounts(cli, {
         const authenticated = await privateFile(join(dir, 'state', 'auth.json'))
           .then(auth => Boolean(auth.tokens?.access_token)).catch(() => false);
         if (!authenticated) continue;
-        const server = await openServer(cli, dir);
+        let server;
         try {
+          server = await openServer(cli, dir);
           const identity = normalizeAccount(await server.request('account/read', { refreshToken: false }));
           if (!identity || state.accounts.some(account => account.name.toLowerCase() === identity.name.toLowerCase())) continue;
-          await save(current => ({ ...current, accounts: [...current.accounts, { id: entry.name, ...identity }] }));
+          const hash = binding(await storedTokens(entry.name, dir));
+          await save(current => ({ ...current, accounts: [...current.accounts, { id: entry.name, ...identity, binding: hash }] }));
           recovered++;
+        } catch (error) {
+          if (!error.signInRequired) throw error;
         } finally {
-          server.close();
+          server?.close();
         }
       }
       return recovered;
     },
-    async add() {
+    async add(presentLogin = openBrowser) {
       if (login) throw new Error('A sign-in is already in progress.');
       const attempt = { id: randomUUID(), cancelled: false };
       const progress = stage => onLoginProgress(stage);
@@ -401,12 +446,13 @@ export async function createLiveAccounts(cli, {
         const completed = server.waitForLogin();
         progress('requesting_browser_login');
         const result = await server.request('account/login/start', { type: 'chatgpt' });
-        const url = new URL(result?.authUrl);
+        const url = URL.parse(result?.authUrl);
+        if (!url || url.href.length > 16384) throw new Error('Codex returned an unexpected sign-in address.');
         if (url.username || url.password || url.port || url.protocol !== 'https:' || !['auth.openai.com', 'chatgpt.com', 'auth0.openai.com'].includes(url.hostname)) {
           throw new Error('Codex returned an unexpected sign-in address.');
         }
         if (attempt.cancelled) return;
-        await openBrowser(url.href);
+        await presentLogin(url.href);
         progress('waiting_for_browser');
         const notification = await Promise.race([completed, new Promise(resolve => {
           timer = setTimeout(() => resolve(null), 10 * 60_000);
@@ -427,12 +473,40 @@ export async function createLiveAccounts(cli, {
         }
         if (attempt.cancelled) return;
         if (!identity) throw new Error('Codex did not return a ChatGPT account.');
-        if (identity.name !== 'ChatGPT account' &&
-          state.accounts.some(row => row.name.toLowerCase() === identity.name.toLowerCase())) {
-          throw new Error('That account is already added. Choose a different account in the browser.');
+        const hash = binding(await storedTokens(attempt.id));
+        const existing = identity.name !== 'ChatGPT account' && state.accounts.find(
+          row => row.name?.toLowerCase() === identity.name.toLowerCase());
+        if (existing) {
+          // A new login may repair an expired profile, never replace a healthy
+          // session or move a workspace to a different account.
+          let expired = false;
+          if (existing.id !== 'first' && (!existing.binding || existing.binding === hash)) {
+            try {
+              expired = await withAccountReader(existing.id, [], async reader =>
+                (await reader.request('account/read', { refreshToken: false }))?.account === null);
+            } catch (error) {
+              if (!error.signInRequired) throw error;
+              expired = true;
+            }
+          }
+          if (!expired) {
+            attempt.discard = true;
+            throw new Error('That account is already added. Choose a different account in the browser.');
+          }
         }
+        if (attempt.cancelled) return;
         progress('saving_account');
-        await save(current => ({ ...current, accounts: [...current.accounts, { id: attempt.id, ...identity }] }));
+        await save(current => {
+          const row = { id: attempt.id, ...identity, binding: hash };
+          if (!existing) return { ...current, accounts: [...current.accounts, row] };
+          if (!current.accounts.some(a => a.id === existing.id)) throw Error('Account changed. Try again.');
+          return {
+            ...current,
+            accounts: current.accounts.map(a => a.id === existing.id ? row : a),
+            modelAccount: current.modelAccount === existing.id ? row.id : current.modelAccount,
+            removedAccounts: [...new Set([...(current.removedAccounts ?? []), existing.id])]
+          };
+        });
         saved = true;
         progress('account_added');
       } catch (error) {
@@ -451,7 +525,10 @@ export async function createLiveAccounts(cli, {
             const auth = await privateFile(join(directory(attempt.id), 'state', 'auth.json'));
             authenticated = Boolean(auth.tokens?.access_token);
           } catch {}
-          if (attempt.cancelled || !authenticated) await rm(directory(attempt.id), { recursive: true, force: true });
+          if (attempt.cancelled || attempt.discard || !authenticated) {
+            // Windows can briefly hold the CLI working directory after exit.
+            await rm(directory(attempt.id), { recursive: true, force: true, maxRetries: 8, retryDelay: 85 });
+          }
           else progress('credentials_preserved');
         }
       }

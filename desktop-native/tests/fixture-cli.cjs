@@ -64,7 +64,8 @@ lines.on("line", (line) => {
     case "account/read": {
       if (email === "workspace@example.test")
         assert.equal(tokens.refresh_token, "");
-      if (opts.revoked === email) return error("Refresh token revoked");
+      if (email && opts.expired === email) return error("Session has expired");
+      if (email && opts.revoked === email) return error("Refresh token revoked");
       if (!email || opts.signedOut === email) return reply({ account: null });
       const account = { type: "chatgpt", email, planType: "plus" };
       if (opts.live) account.displayName = "Live Profile";

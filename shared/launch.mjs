@@ -188,11 +188,14 @@ async function launch() {
         throw error;
       });
       catalogs.set(id, pending);
+      // Only share simultaneous lookups. A later switch must recheck access.
+      void pending.then(() => catalogs.delete(id), () => {});
     }
     return catalogs.get(id);
   };
   let selectedCatalog;
   let catalogAccount;
+  let retryCatalogAt = 0;
   const startupAccount = live.modelAccount;
   void getCatalog(startupAccount)
     .then((catalog) => {
@@ -423,11 +426,20 @@ async function launch() {
               readinessPublished = true;
             }
           }
-          if (catalogAccount !== live.modelAccount) {
-            selectedCatalog = await getCatalog(live.modelAccount);
-            catalogAccount = live.modelAccount;
+          const requested = live.modelAccount;
+          if (catalogAccount !== requested && Date.now() >= retryCatalogAt) {
+            try {
+              const catalog = await getCatalog(requested);
+              if (live.modelAccount !== requested) continue;
+              selectedCatalog = catalog;
+              catalogAccount = requested;
+              retryCatalogAt = 0;
+            } catch {
+              // A transient catalog error must not detach the picker.
+              retryCatalogAt = Date.now() + 15000;
+            }
           }
-          if (selectedCatalog) {
+          if (selectedCatalog && catalogAccount === live.modelAccount) {
             const accountId = live.modelAccount;
             const { result, exceptionDetails } = await call(
               "Runtime.evaluate",
@@ -488,7 +500,7 @@ try {
       }
     },
   });
-  closeControl = await serveAccountControl(async ({ action, id }, signal) => {
+  closeControl = await serveAccountControl(async ({ action, id }, signal, presentLogin) => {
     if (action === "limits") return live.readActive(id);
     if (controlMutation || pickerMutation)
       throw new Error("An account change is already in progress.");
@@ -499,7 +511,7 @@ try {
         const cancel = () => live.cancel();
         signal.addEventListener("abort", cancel, { once: true });
         try {
-          await live.add();
+          await live.add(presentLogin);
         } finally {
           signal.removeEventListener("abort", cancel);
         }

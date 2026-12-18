@@ -66,3 +66,27 @@ test("private permissions restored while workspace permissions stay unchanged",
     await symlink(workspace,file);
     await assert.rejects(live.credentials(id),/Unsafe/);
   });
+
+test("serialized selection and removal cannot leave a dangling active profile", async t => {
+  for (const selectFirst of [true,false]) {
+    const {registry, open} = await fixture(t);
+    await writeFile(registry, JSON.stringify({accounts:[{id:"first"},{id}]}));
+    const live = await open();
+    const changes = selectFirst
+      ? [live.selectModel(id), live.removeAccount(id)]
+      : [live.removeAccount(id), live.selectModel(id)];
+    const results = await Promise.allSettled(changes);
+    assert.deepEqual(results.map(r=>r.status), ["fulfilled","rejected"]);
+    const restarted = await open();
+    assert.equal(restarted.modelAccount, selectFirst ? id : "first");
+    assert.equal(restarted.snapshot().accounts.some(row=>row.id===id), selectFirst);
+  }
+});
+
+test("a malformed removal list never resurrects credentials", async t => {
+  const {open,registry}=await fixture(t);
+  for(const removedAccounts of ["first",["first"],[null],["../bad"]]) {
+    await writeFile(registry,JSON.stringify({accounts:[{id:"first"}],removedAccounts}));
+    await assert.rejects(open(),/registry/);
+  }
+});

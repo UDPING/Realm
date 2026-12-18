@@ -31,49 +31,144 @@ def environment():
     return env
 
 
-def focus(pid):
+def _windows_desktop_pid():
+    """Look for a running Electron desktop without starting PowerShell."""
+    user, kernel = ctypes.windll.user32, ctypes.windll.kernel32
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    class_name = ctypes.create_unicode_buffer(128)
+    path = ctypes.create_unicode_buffer(32768)
+    found = None
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_ssize_t)
+    def visit(handle, data):
+        nonlocal found
+        window = ctypes.c_void_p(handle)
+        if not user.IsWindowVisible(window):
+            return True
+        if not user.GetClassNameW(window, class_name, len(class_name)):
+            return True
+        if class_name.value != "Chrome_WidgetWin_1":
+            return True
+        pid = ctypes.c_ulong()
+        if not user.GetWindowThreadProcessId(window, ctypes.byref(pid)):
+            return True
+        # PROCESS_QUERY_LIMITED_INFORMATION, no read/write access to memory.
+        proc = ctypes.c_void_p(kernel.OpenProcess(0x1000, False, pid))
+        if not proc:
+            return True
+        try:
+            length = ctypes.c_ulong(len(path))
+            if kernel.QueryFullProcessImageNameW(proc, 0, path, ctypes.byref(length)):
+                if Path(path.value).name.lower() in ("chatgpt.exe", "codex.exe"):
+                    found = pid.value
+                    return False
+        finally:
+            kernel.CloseHandle(proc)
+        return True
+
+    user.EnumWindows(visit, 0)
+    return found
+
+
+def focus(pid, on_failure=None):
     if WIN:
         user = ctypes.windll.user32
+        target = None
 
-        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_ssize_t)
         def visit(handle, data):
+            nonlocal target
             window = ctypes.c_void_p(handle)
             current = ctypes.c_ulong()
             user.GetWindowThreadProcessId(window, ctypes.byref(current))
-            if current.value == pid and user.IsWindowVisible(window):
-                user.ShowWindow(window, 9)
-                user.SetForegroundWindow(window)
+            # Skip Electron tooltips, hidden helpers and disabled dialog owners.
+            if (
+                current.value == pid
+                and user.IsWindowVisible(window)
+                and user.IsWindowEnabled(window)
+                and not user.GetWindowLongW(window, -20) & 0x80  # WS_EX_TOOLWINDOW
+            ):
+                target = window
                 return False
             return True
 
         user.EnumWindows(visit, 0)
-    elif os.environ.get("DISPLAY") and shutil.which("wmctrl"):
-        # XWayland can be absent or unresponsive. Avoid blocking the UI thread.
+        if target is None:
+            raise OSError("No visible Codex window")
+        # SW_RESTORE on a maximized window silently discards its layout.
+        if user.IsIconic(target):
+            if not user.ShowWindowAsync(target, 9):
+                raise OSError("Windows declined window restoration")
+            return
+        if not user.SetForegroundWindow(target):
+            raise OSError("Windows declined foreground activation")
+    elif type(pid) is int and 0 < pid < 2**31:
+        _focus_linux(pid, on_failure)
+    elif on_failure:
+        on_failure()
+
+
+def _focus_linux(pid, on_failure):
+    # Native Wayland windows aren't listed by wmctrl. Ask the compositor first,
+    # then try X11/XWayland for an exact PID match. Never match window titles.
+    pending = []
+    if os.environ.get("WAYLAND_DISPLAY"):
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            # New Hyprland uses Lua dispatchers. Only the validated integer PID
+            # enters the expression. Older versions use the focuswindow command.
+            pending.append(("hyprctl", ["dispatch", f'hl.dsp.focus({{ window = "pid:{pid}" }})']))
+            pending.append(("hyprctl", ["dispatch", "focuswindow", f"pid:{pid}"]))
+        if os.environ.get("SWAYSOCK"):
+            pending.append(("swaymsg", [f"[pid={pid}]", "focus"]))
+    if os.environ.get("DISPLAY"):
+        pending.append(("wmctrl", ["-lp"]))
+
+    def attempt():
+        while pending:
+            tool, args = pending.pop(0)
+            path = shutil.which(tool)
+            if path:
+                break
+        else:
+            if on_failure:
+                on_failure()
+            return
+
         query = QProcess(QCoreApplication.instance())
         query.setProcessEnvironment(environment())
         timer = QTimer(query)
         timer.setSingleShot(True)
         timer.timeout.connect(query.kill)
 
-        def activate(code, status):
-            if not code and status == QProcess.NormalExit:
-                for row in bytes(query.readAllStandardOutput()).splitlines():
+        def finish(code, status):
+            timer.stop()
+            output = bytes(query.readAllStandardOutput())
+            query.deleteLater()
+            if code or status != QProcess.NormalExit:
+                return attempt()
+            if tool == "hyprctl" and output.strip() not in (b"ok", b"", b"true"):
+                return attempt()
+            if tool == "wmctrl" and args == ["-lp"]:
+                for row in output.splitlines():
                     fields = row.split(None, 3)
                     if len(fields) > 2 and fields[2] == str(pid).encode():
-                        launch = QProcess()
-                        launch.setProcessEnvironment(environment())
-                        launch.setProgram("wmctrl")
-                        launch.setArguments(["-ia", fields[0].decode("ascii", "ignore")])
-                        launch.startDetached()
-                        break
-            query.deleteLater()
+                        try:
+                            window = int(fields[0], 16)
+                        except ValueError:
+                            continue
+                        if 0 < window <= 0xFFFFFFFF:
+                            pending.append(("wmctrl", ["-ia", hex(window)]))
+                            return attempt()
+                return attempt()
 
-        query.finished.connect(activate)
+        query.finished.connect(finish)
         query.errorOccurred.connect(
-            lambda err: query.deleteLater() if err == QProcess.FailedToStart else None
+            lambda err: finish(-1, None) if err == QProcess.FailedToStart else None
         )
         timer.start(1500)
-        query.start("wmctrl", ["-lp"])
+        query.start(path, args)
+
+    attempt()
 
 
 def companion_format(machine, debian, fedora):
@@ -148,7 +243,8 @@ class Integration:
         chosen = self.prefs.value("desktop", "")
         if WIN:
             script = """[Console]::OutputEncoding=[Text.UTF8Encoding]::new()
-$p=Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1
+$session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+$p=Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq $session -and $_.MainWindowHandle -ne 0} | Select-Object -First 1
 if($p){Write-Output ('pid='+$p.Id);exit}
 foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
   $app=Get-AppxPackage -Name $n | Select-Object -First 1
@@ -158,10 +254,15 @@ foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
 
             def received(code, text):
                 if text.startswith("pid=") and text[4:].isdigit():
-                    focus(int(text[4:]))
-                    self.message(
-                        "Standard Codex is open. Close it before launching the switcher."
-                    )
+                    try:
+                        focus(int(text[4:]))
+                    except OSError:
+                        self.message("Use the task switcher to return to Codex.")
+                    else:
+                        if not standard:
+                            self.message(
+                                "Standard Codex is open. Close it before launching the switcher."
+                            )
                     return
                 choose(
                     [
@@ -182,10 +283,14 @@ foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
                         (target.name.lower() in ("chatgpt", "codex-desktop") or target == selected)
                         and b"--type=" not in (exe.parent / "cmdline").read_bytes()
                     ):
-                        focus(int(exe.parent.name))
-                        self.message(
-                            "Standard Codex is open. Close it before launching the switcher."
-                        )
+                        pid = int(exe.parent.name)
+                        if standard:
+                            focus(pid, lambda: self.message("Use the task switcher to return to Codex."))
+                        else:
+                            focus(pid)
+                            self.message(
+                                "Standard Codex is open. Close it before launching the switcher."
+                            )
                         return
                 except (OSError, ValueError):
                     pass
@@ -213,6 +318,10 @@ foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
                     start(path)
 
         if WIN:
+            running = _windows_desktop_pid()
+            if running:
+                received(0, f"pid={running}")
+                return
             self.command(
                 Path(os.environ["SystemRoot"])
                 / "System32/WindowsPowerShell/v1.0/powershell.exe",

@@ -2,7 +2,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 src="$root/dist/mac/current/Realm.app"
-out="$root/dist/Realm"
+out="${REALM_MAC_OUTPUT:-$root/dist/Realm}"
 art="$root/macOS/Packaging/RealmPersonal"
 python=${REALM_PYTHON:-python3}
 [[ $(plutil -extract CFBundleIdentifier raw "$src/Contents/Info.plist") == local.realm.codex-model-accounts ]]

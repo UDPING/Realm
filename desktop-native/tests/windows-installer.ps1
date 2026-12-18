@@ -78,6 +78,8 @@ if ($FixtureBridge) {
     AssertSuccess ($LASTEXITCODE -eq 0) 'Service and updater suite'
     & "$env:REALM_STAGE\python.exe" -IB "$PSScriptRoot\gui.py" "$d\screens"
     AssertSuccess ($LASTEXITCODE -eq 0) 'Widget suite'
+    & "$env:REALM_STAGE\python.exe" -IB "$PSScriptRoot\windows-integration.py"
+    AssertSuccess ($LASTEXITCODE -eq 0) 'Window activation suite'
     & "$env:REALM_STAGE\python.exe" -IB "$PSScriptRoot\startup.py"
     AssertSuccess ($LASTEXITCODE -eq 0) 'Startup suite'
 }

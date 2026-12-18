@@ -88,7 +88,7 @@ async function refresh(id) {
       status.set(id, { ...data, updated: Date.now(), notice: previous.notice });
     } catch (e) {
       if (e.signInRequired || (id === "first" && e.code === "ENOENT"))
-        return logout();
+        return logout(e.revoked === true);
       status.set(id, {
         ...previous,
         outSince: undefined,
@@ -97,11 +97,11 @@ async function refresh(id) {
       });
       await log("Limit read failed. Automatic retry scheduled.");
     }
-    function logout() {
+    function logout(revoked = false) {
       status.set(id, {
         signedIn: false,
         limits: [],
-        outSince: previous.outSince || Date.now(),
+        outSince: revoked ? previous.outSince || Date.now() : undefined,
         retry: Date.now() + 30000,
       });
     }
@@ -141,7 +141,7 @@ async function poll(seconds) {
           !exiting &&
           id !== "first" &&
           id !== live.modelAccount &&
-          u?.signedIn === false &&
+          u?.signedIn === false && u.outSince != null &&
           Date.now() - u.outSince >= 30000
         ) {
           await live.removeAccount(id);
@@ -345,6 +345,7 @@ async function handle(msg) {
         const ids = rows().map((a) => a.id);
         if (busy === "cancelling") break;
         await live.add();
+        for (const id of ids) if (!rows().some(a => a.id === id)) status.delete(id);
         for (const a of rows()) if (!ids.includes(a.id)) await refresh(a.id);
         break;
       }
@@ -364,7 +365,11 @@ async function handle(msg) {
         if (!gateway || gateway.busy())
           throw Error("Check Codex and try again.");
         await live.selectModel(id);
-        await refresh(id);
+        // The catalog check already verified the session. Reuse fresh display
+        // data without restarting the CLI or extending its refresh deadline.
+        const cached = status.get(id);
+        const age = Date.now() - cached?.updated;
+        if (cached?.stale || !(age >= 0 && age < 30000)) await refresh(id);
         break;
       case "redeem":
         await redeem(msg);

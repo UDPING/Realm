@@ -57,6 +57,8 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         self.folded = self.prefs.value("folded", False, type=bool)
         self.paused = self.searching = self.countdown = self.closing = False
         self.expanded = set()
+        self.login_url = None
+        self.link_copied = self.copied_login = False
         self.query = self.local_error = ""
         self.field = None
         self.offset = self.index = self.scroll = 0
@@ -143,6 +145,7 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
     def stopped(self, *_):
         if self.closing:
             return
+        self.clear_login_link()
         self.state.update(busy="offline", connection="closed")
         if not self.local_error:
             self.local_error = "Account service stopped. Try restarting it."
@@ -162,6 +165,31 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
                 (json.dumps(dict(action=action, **fields)) + "\n").encode()
             )
 
+    def copy_login_link(self):
+        if not self.login_url or self.busy != "add":
+            return
+        clipboard = QApplication.clipboard()
+        clipboard.setText(self.login_url)
+        self.link_copied = self.copied_login = clipboard.text() == self.login_url
+        if not self.link_copied:
+            self.message("Couldn’t copy the link. Try again.")
+            return
+        self.draw()
+        QTimer.singleShot(2000, self.reset_copy_feedback)
+
+    def clear_login_link(self):
+        if self.copied_login and self.login_url:
+            clipboard = QApplication.clipboard()
+            if clipboard.text() == self.login_url:
+                clipboard.clear()
+        self.login_url = None
+        self.link_copied = self.copied_login = False
+
+    def reset_copy_feedback(self):
+        if self.link_copied and not self.closing:
+            self.link_copied = False
+            self.draw()
+
     def receive(self):
         redraw = False
         duration = 0
@@ -171,13 +199,19 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
                 self.message(msg["fatal"])
                 continue
             if "browser" in msg:
-                if not QDesktopServices.openUrl(QUrl(msg["browser"])):
-                    self.send("cancel")
-                    self.message("Set a default browser and try again.")
+                if self.busy == "add":
+                    self.login_url = msg["browser"]
+                    if not QDesktopServices.openUrl(QUrl(self.login_url)):
+                        self.local_error = "Copy the link and open it in a browser on this device."
+                    redraw = True
                 continue
             if "focus" in msg:
                 try:
-                    focus(msg["focus"])
+                    focus(
+                        msg["focus"],
+                        lambda: self.message("Use the task switcher to return to Codex.")
+                        if not self.closing else None,
+                    )
                 except Exception:
                     self.message("Use the task switcher to return to Codex.")
                 continue
@@ -191,6 +225,8 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
                 duration = 240
             elif self.busy != msg["busy"]:
                 duration = 200
+            if msg["busy"] != "add":
+                self.clear_login_link()
             self.state = msg
             if changed:
                 self.expanded.clear()
@@ -519,6 +555,7 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
             event.ignore()
             return
         self.closing = True
+        self.clear_login_link()
         if self.watcher.files():
             self.watcher.removePaths(self.watcher.files())
         if self.task is not None:

@@ -15,7 +15,7 @@ Qt, Python, Node.js and the account helper ship with Realm. No developer tools a
 1. Choose Mono or Classic and try a sample account. Select **Use Mono** or **Use Classic**. Sample data stays in the chooser.
 2. Click the Codex icon in the upper left. If ChatGPT is missing, choose **Install**. On Windows this requests the Microsoft Store package through WinGet or opens Store. On a Debian or Fedora desktop Realm downloads the official package and asks PackageKit or the system installer to install it. Approve the system prompts. If discovery fails, select the installed application with **Choose…** or the folder button in Settings.
 3. Sign in to ChatGPT. The first account belongs to the workspace. Launching a standard instance separately does not connect the switcher. If one is already running, finish your work and close it yourself before opening Codex through Realm. Realm does not terminate that instance.
-4. Use **+** to add a second sign-in in the browser. Select a name in Mono or a row in Classic to switch the model account for the next request. Account balances remain separate. Wait for a running response to finish before switching. No managed model traffic is sent until you use the desktop companion.
+4. Use **+** to add a second sign-in. Choose **Copy link** to use another browser on this device. Keep the link private. Select a name in Mono or a row in Classic to switch the model account for the next request. Account balances remain separate. Wait for a running response to finish before switching. No managed model traffic is sent until you use the desktop companion.
 5. The gold arc shows the five-hour balance and lavender shows the weekly balance in Mono. Click the dial to toggle renewal times and countdowns. Expand an account to review banked resets, expiration and removal. A reset consumes a credit only after confirmation. If the outcome is uncertain, verify the balance before doing anything else.
 
 | Action | Keyboard |
@@ -28,7 +28,7 @@ Qt, Python, Node.js and the account helper ship with Realm. No developer tools a
 | Back, dismiss search, or cancel sign-in | Esc |
 | Close window | Ctrl+W or Ctrl+Q |
 
-Settings has a live layout preview, appearance, density and refresh intervals. Realm polls while the window is visible. Three accounts can refresh concurrently. Network failures preserve prior values and delay retries. An inactive secondary account can be removed after two confirmed sign-outs at least 30 seconds apart. The active and workspace entries are protected. Secondary sign-ins are stored under the current OS profile, using the Mac helper’s file credential store. Protect this directory and exclude it from public backups.
+Settings has a live layout preview, appearance, density and refresh intervals. Realm polls while the window is visible. Three accounts can refresh concurrently. Network failures preserve prior values and delay retries. An inactive secondary account can be hidden after two explicit revocation reports at least 30 seconds apart. Missing or expired sessions stay listed. Use **+** to sign back in to the same account. The active and workspace entries are protected. Secondary sign-ins are stored under the current OS profile, using the Mac helper’s file credential store. Protect this directory and exclude it from public backups.
 
 ### Updates, removal and recovery
 
@@ -45,7 +45,7 @@ Use the document icon in Settings for launcher events. If the account service fa
 
 ## Developer build
 
-The desktop implementation lives in this directory. It uses Qt Widgets with shared rendering code, a private QProcess pipe to a Node service and platform-specific launch and packaging adapters. There is no embedded browser. The source of truth is `macOS/desktop/Sources/ModelAccounts`. The build adapter in `packaging/shared.py` extracts the Mac limit reader and reset RPC, shares the Mac profile and gateway implementation, and adds an identity update and Windows directory cleanup retries. It fails on unexpected source structure. No installed user data is a build input. The legacy portable implementation is not used.
+The desktop implementation lives in this directory. It uses Qt Widgets with shared rendering code, a private QProcess pipe to a Node service and platform-specific launch and packaging adapters. There is no embedded browser. The source of truth is `macOS/desktop/Sources/ModelAccounts`. The build step in `packaging/shared.py` copies the same account, gateway, usage and reset modules from `shared/` unchanged to both platforms. No installed user data is a build input. The legacy portable implementation is not used.
 
 Build from this directory on a Debian 12 x64 build host. These commands are for maintainers only. Use an empty work directory and allow several GB for staging.
 

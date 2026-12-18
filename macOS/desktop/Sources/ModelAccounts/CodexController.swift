@@ -38,11 +38,14 @@ final class CodexController {
     private let bundle = URL(fileURLWithPath: "/Applications/ChatGPT.app")
     private let storage: URL
     let manualSession: Bool
+    private let openLogin: (URL) -> Bool
     private(set) var registryError: String?
 
     init(storage: URL = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Application Support/Codex Model Accounts"),
-         manualSession: Bool = CommandLine.arguments.contains("--manual-session")) {
+         manualSession: Bool = CommandLine.arguments.contains("--manual-session"),
+         openLogin: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
+        self.openLogin = openLogin
         self.storage = storage
         self.manualSession = manualSession
     }
@@ -73,6 +76,7 @@ final class CodexController {
         }
         let limits: [Window]
         let signedIn: Bool?
+        var revoked: Bool? = nil
         let email: String?
         let banked: Int?
         let creditID: String?
@@ -103,7 +107,6 @@ final class CodexController {
     private(set) var signedOut: Set<String> = []
     private(set) var resetMessages: [String: String] = [:]
     @ObservationIgnored private var logoutAt: [String: Date] = [:]
-    @ObservationIgnored private var pendingKeys: [String: String] = [:]
     private(set) var updatedAt: [String: Date] = [:]
     @ObservationIgnored private var retryAfter: [String: Date] = [:]
 
@@ -153,10 +156,11 @@ final class CodexController {
             let data = try await request("limits", id: id)
             try Task.checkCancellation()
             let raw = try JSONDecoder().decode(Usage.self, from: data)
+            guard accounts.contains(where: { $0.id == id }) else { return }
             if raw.signedIn == false {
-                let prior = logoutAt[id]
+                let prior = raw.revoked == true ? logoutAt[id] : nil
                 signedOut.insert(id)
-                logoutAt[id] = prior ?? Date()
+                logoutAt[id] = raw.revoked == true ? (prior ?? Date()) : nil
                 usage[id] = nil
                 updatedAt[id] = nil
                 failedUsageIDs.remove(id)
@@ -171,7 +175,6 @@ final class CodexController {
             signedOut.remove(id)
             logoutAt[id] = nil
             let snapshot = try raw.validated()
-            guard accounts.contains(where: { $0.id == id }) else { return }
             updatedAt[id] = Date()
             retryAfter[id] = nil
             usage[id] = snapshot
@@ -198,10 +201,8 @@ final class CodexController {
               usage[id]?.creditID == snapshot.creditID, usage[id]?.banked == snapshot.banked else { return }
         accountAction = id
         resetMessages[id] = nil
-        let key = pendingKeys[id] ?? UUID().uuidString
-        pendingKeys[id] = key
         do {
-            let data = try await request("redeem", id: id, extra: [key, account.name, snapshot.creditID ?? "", String(snapshot.banked ?? 0)])
+            let data = try await request("redeem", id: id, extra: [account.name, snapshot.creditID ?? "", String(snapshot.banked ?? 0)])
             struct Response: Decodable { let outcome: String }
             let response = try JSONDecoder().decode(Response.self, from: data)
             switch response.outcome {
@@ -211,7 +212,6 @@ final class CodexController {
             case "alreadyRedeemed": resetMessages[id] = "Reset already used"
             default: throw LaunchIssue("Unknown reset result.")
             }
-            pendingKeys[id] = nil
         } catch {
             resetMessages[id] = "Reset unconfirmed. Check your balance."
         }
@@ -231,15 +231,58 @@ final class CodexController {
         guard connection == .connected, !signedOut.contains(id), selectedID != id else { return }
         await accountRequest("select", id: id)
         guard error == nil, selectedID == id else { return }
+        if let updated = updatedAt[id], !failedUsageIDs.contains(id),
+           (0..<30).contains(Date().timeIntervalSince(updated)) { return }
         await updateUsage(for: id)
     }
 
     @ObservationIgnored private var loginInput: FileHandle?
     private(set) var cancellingLogin = false
+    private(set) var loginURL: URL?
+    private(set) var linkCopied = false
+    @ObservationIgnored private var copyFeedback: Task<Void, Never>?
+    @ObservationIgnored private var copiedChange: Int?
+
+    static func signInURL(_ line: String) -> URL? {
+        guard line.utf8.count <= 100_000,
+              let event = try? JSONDecoder().decode([String: String].self, from: Data(line.utf8)),
+              let address = event["browser"], let url = URL(string: address),
+              url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              ["auth.openai.com", "auth0.openai.com", "chatgpt.com"].contains(url.host()) else { return nil }
+        return url
+    }
+
+    func copyLoginLink() {
+        guard let loginURL, !cancellingLogin else { return }
+        let board = NSPasteboard.general
+        board.prepareForNewContents(with: .currentHostOnly)
+        guard board.setString(loginURL.absoluteString, forType: .string) else {
+            error = "Couldn’t copy the sign-in link. Try again."
+            return
+        }
+        copiedChange = board.changeCount
+        linkCopied = true
+        copyFeedback?.cancel()
+        copyFeedback = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { linkCopied = false }
+        }
+    }
+
+    private func clearLoginLink() {
+        copyFeedback?.cancel()
+        linkCopied = false
+        loginURL = nil
+        if let copiedChange, NSPasteboard.general.changeCount == copiedChange {
+            NSPasteboard.general.clearContents()
+        }
+        copiedChange = nil
+    }
 
     func cancelLogin() {
         guard accountAction == "add" else { return }
         cancellingLogin = true
+        clearLoginLink()
         try? loginInput?.close()
         loginInput = nil
     }
@@ -255,8 +298,7 @@ final class CodexController {
     }
     func removeAccount(_ id: String) async {
         refresh()
-        guard id != "first", id != selectedID, !refreshingIDs.contains(id),
-              accounts.contains(where: { $0.id == id }) else { return }
+        guard id != "first", id != selectedID, accounts.contains(where: { $0.id == id }) else { return }
         await accountRequest("remove", id: id)
     }
 
@@ -271,8 +313,8 @@ final class CodexController {
         defer { accountAction = nil; refresh() }
         defer { cancellingLogin = false }
         do {
-            if action == "add" {
-                while !refreshingIDs.isEmpty && !cancellingLogin {
+            if action == "add" || action == "remove" || action == "select" {
+                while (id.map { refreshingIDs.contains($0) } ?? !refreshingIDs.isEmpty) && !cancellingLogin {
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 if cancellingLogin { return }
@@ -311,6 +353,7 @@ final class CodexController {
             if action == "add" {
                 try? loginInput?.close()
                 loginInput = nil
+                clearLoginLink()
             }
         }
         process.standardOutput = output
@@ -323,7 +366,19 @@ final class CodexController {
         }
         try await Self.runChild(process)
         defer { if process.isRunning { process.terminate() } }
-        let stdout = Self.drain(output.fileHandleForReading)
+        let stdout = action == "add" ? Task {
+            do {
+                for try await line in output.fileHandleForReading.bytes.lines {
+                    guard !Task.isCancelled, !cancellingLogin, loginURL == nil, let url = Self.signInURL(line) else { continue }
+                    loginURL = url
+                    if !openLogin(url) {
+                        error = "Copy the link and open it in a browser on this Mac."
+                    }
+                }
+            } catch { /* The exit status reports helper failures. */ }
+            return Data()
+        } : Self.drain(output.fileHandleForReading)
+        defer { stdout.cancel() }
         let stderr = Self.drain(errors.fileHandleForReading)
         if let input = redemptionInput?.fileHandleForWriting {
             defer { try? input.close() }
@@ -394,7 +449,6 @@ final class CodexController {
                     failedUsageIDs.formIntersection(ids)
                     signedOut.formIntersection(ids)
                     logoutAt = logoutAt.filter { ids.contains($0.key) }
-                    pendingKeys = pendingKeys.filter { ids.contains($0.key) }
                     resetMessages = resetMessages.filter { ids.contains($0.key) }
                 }
                 if selectedID != activeID {
@@ -417,7 +471,27 @@ final class CodexController {
     }
 
     func showCodex() {
-        _ = applications.first?.activate()
+        guard let app = applications.first else {
+            refresh()
+            error = "Codex is unavailable. Try opening it again."
+            return
+        }
+        if connection == .standard {
+            error = "Standard Codex is running. When you’re ready, quit it and reopen it from Realm to switch accounts."
+        }
+        if app.isHidden { app.unhide() }
+        // Reopen restores minimized windows even when Codex is already frontmost.
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = false
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: bundle, configuration: config) { _, failure in
+            guard failure != nil else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.applications.first?.activate() != true else { return }
+                self.refresh()
+                self.error = "Couldn’t bring Codex forward. Try the Dock."
+            }
+        }
     }
 
     func launch(withSwitcher: Bool) async {
@@ -425,6 +499,8 @@ final class CodexController {
         // A running instance owns its session. Never terminate it to change modes.
         guard applications.isEmpty, !workerIsAlive else {
             refresh()
+            if !applications.isEmpty { showCodex() }
+            else { error = "The switcher is starting. Try again in a moment." }
             return
         }
         error = nil

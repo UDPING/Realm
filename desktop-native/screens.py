@@ -45,9 +45,15 @@ def expiry(a):
     )
 
 
+def detail_height(a):
+    return 140 if a.get("banked") else 92
+
+
 def ready(a):
     return (
         a.get("canRedeem")
+        and a.get("signedIn") is not False
+        and a.get("email") == a["name"]
         and not a.get("stale")
         and not a.get("loading")
         and (a.get("expiresAt") or float("inf")) > time.time()
@@ -565,7 +571,8 @@ class Screens:
         return y + h
 
     def reset_button(self, c, a, x, y, w, text):
-        c.box(x, y, w, 28, self.t.active, 8)
+        fill = "#48484b" if self.t.dark else "#e4e4e5"
+        c.box(x, y, w, 28, fill, 8)
         c.button(
             x,
             y,
@@ -627,7 +634,10 @@ class Screens:
             if current or opened:
                 c.box(x, y, cell, 44, self.t.active if current else self.t.soft, 13)
             end = cell if current else cell - 23
-            b = c.button(x, y, end, 44, lambda r=a: self.activate(r), tip=a["name"])
+            b = c.button(
+                x, y, end, 44, lambda r=a: self.activate(r), tip=a["name"],
+                disabled=bool(self.busy or a.get("signedIn") is False),
+            )
             if not current:
                 self.context(b, a)
                 c.button(
@@ -671,9 +681,10 @@ class Screens:
         bank = a.get("banked") or 0
         open_ = a["id"] in self.expanded
         if open_:
-            c.box(0, y, w, rh + (126 if bank else 78), t.card, 15, t.line)
+            c.box(0, y, w, rh + detail_height(a), t.card, 15, t.line)
         b = c.button(
-            0, y, w - 32, rh, lambda: self.activate(a), tip="Switch to " + a["name"]
+            0, y, w - 32, rh, lambda: self.activate(a), tip="Switch to " + a["name"],
+            disabled=bool(self.busy or a.get("signedIn") is False),
         )
         self.context(b, a)
         self.ring(c, 10, y + (rh - 30) // 2, 30, a)
@@ -683,7 +694,8 @@ class Screens:
             c.label(33, y + rh // 2, 14, 16, "!", 12, 600, CENTER, t.low).setAttribute(
                 Qt.WA_TransparentForMouseEvents
             )
-        l = c.label(50, y + rh // 2 - 18, w - 197, 19, a["name"], 13, 500)
+        text_width = w - (89 if open_ else 197)
+        l = c.label(50, y + rh // 2 - 18, text_width, 19, a["name"], 13, 500)
         l.setAttribute(Qt.WA_TransparentForMouseEvents)
         signed = a.get("signedIn") is False
         detail = (
@@ -695,7 +707,7 @@ class Screens:
         c.label(
             50,
             y + rh // 2 + 2,
-            w - 197,
+            text_width,
             16,
             detail,
             11,
@@ -703,17 +715,6 @@ class Screens:
             LEFT,
             t.low if signed else t.sub,
         ).setAttribute(Qt.WA_TransparentForMouseEvents)
-        for i, v in enumerate(limits(a)):
-            color = (
-                t.sub
-                if a.get("stale")
-                else t.low
-                if v.get("remaining", 100) <= 10
-                else t.ink
-            )
-            c.label(
-                w - 137 + i * 54, y, 44, rh, pct(v), 12, 600, RIGHT, color
-            ).setAttribute(Qt.WA_TransparentForMouseEvents)
         c.button(
             w - 29,
             y + (rh - 32) // 2,
@@ -725,36 +726,43 @@ class Screens:
             quiet=True,
             ico=14,
         )
-        y += rh
         if not open_:
-            return y
-        if a.get("limits"):
-            if len(a["limits"]) > 1:
-                c.box(w // 2, y + 6, 1, 26, t.line)
-            for i, v in enumerate(a["limits"][:2]):
-                left = 14 + i * (w // 2)
-                c.label(left, y + 1, 14, 14, "").setPixmap(
-                    icon(
-                        "calendar" if v["label"] == "Weekly" else "clock", t.sub
-                    ).pixmap(14, 14)
-                )
-                c.label(left + 18, y, w // 2 - 40, 16, v["label"], 11, 500, LEFT, t.sub)
+            for i, v in enumerate(limits(a)):
                 c.label(
-                    left,
-                    y + 16,
-                    w // 2 - 24,
-                    20,
-                    v.get("reset") or "Time unavailable",
-                    12,
-                    500,
-                    LEFT,
+                    w - 137 + i * 54, y, 44, rh, pct(v), 12, 500, RIGHT,
+                    self.reading_color(a, v),
+                ).setAttribute(Qt.WA_TransparentForMouseEvents)
+            return y + rh
+        y += rh
+        c.box(16, y, w - 32, 1, t.line)
+        if a.get("limits") and not signed:
+            c.box(w // 2, y + 13, 1, 30, t.line)
+            for i, v in enumerate(limits(a)):
+                left = 16 + i * (w // 2)
+                span = w // 2 - 32
+                tint = t.arcs[i] if self.mono and v and not a.get("stale") else t.sub
+                c.label(left, y + 11, 14, 14, "").setPixmap(
+                    icon("calendar" if i else "clock", tint).pixmap(14, 14)
+                )
+                label = "Weekly" if i else "5-hour"
+                c.label(left + 19, y + 8, span - 79, 20, label, 12, 500, LEFT, t.sub)
+                value = c.label(
+                    left + span - 56, y + 8, 56, 20, pct(v), 16, 600, RIGHT,
+                    self.reading_color(a, v),
+                )
+                value.setAccessibleName(label + " remaining, " + (pct(v) if v else "unavailable"))
+                reset = v.get("reset")
+                renewal = "Resets " + reset if reset else "Time unavailable" if v else "Unavailable"
+                c.label(
+                    left, y + 30, span, 17, renewal, 12, 400, LEFT,
+                    t.sub if a.get("stale") or not reset else t.ink,
                 )
         else:
             c.label(
-                10,
+                16,
                 y,
-                w - 20,
-                40,
+                w - 32,
+                55,
                 "Sign-in expired"
                 if signed
                 else "Loading limits…"
@@ -765,12 +773,13 @@ class Screens:
                 CENTER,
                 t.sub,
             )
-        y += 40
+        y += 55
         if bank:
+            c.label(16, y + 15, 18, 18, "").setPixmap(icon("reset", t.accent).pixmap(18, 18))
             c.label(
-                14,
-                y + 3,
-                w - 145,
+                42,
+                y + (3 if expiry(a) else 14),
+                w - 172,
                 20,
                 f"{bank} banked reset" + ("s" if bank != 1 else ""),
                 12,
@@ -778,9 +787,9 @@ class Screens:
             )
             if expiry(a):
                 c.label(
-                    14,
+                    42,
                     y + 23,
-                    w - 145,
+                    w - 172,
                     16,
                     "Expires " + expiry(a),
                     11,
@@ -788,31 +797,39 @@ class Screens:
                     LEFT,
                     t.sub,
                 )
-            self.reset_button(c, a, w - 124, y + 9, 110, "Use reset…")
+            if a.get("canRedeem") and a.get("email") == a["name"]:
+                self.reset_button(c, a, w - 126, y + 10, 110, "Use reset…")
             y += 48
+        c.box(16, y, w - 32, 1, t.line)
         status = a.get("notice") or (
             "Refresh failed · Retrying automatically"
             if a.get("stale")
-            else "Checking sign-out before removal"
+            else "Sign in again to refresh limits"
             if signed
             else "Updated "
             + datetime.fromtimestamp(a["updated"] / 1000).strftime("%H:%M")
             if a.get("updated")
             else ""
         )
-        c.label(14, y, w - 64, 30, status, 11, 400, LEFT, t.sub)
+        c.label(16, y + 1, w - 64, 36, status, 11, 400, LEFT, t.sub)
         if a["id"] != "first":
             c.button(
-                w - 40,
-                y,
-                30,
-                30,
+                w - 44,
+                y + 5,
+                28,
+                28,
                 lambda: self.remove(a),
+                quiet=True,
                 symbol="trash",
                 tip="Remove account",
                 disabled=bool(self.busy or a.get("loading")),
             )
-        return y + 38
+        return y + 37
+
+    def reading_color(self, account, window):
+        if account.get("stale") or not window:
+            return self.t.sub
+        return self.t.low if window["remaining"] <= 10 else self.t.ink
 
     def accounts(self, c):
         self.header(c)
@@ -922,7 +939,7 @@ class Screens:
                     if sum(
                         rh
                         + (
-                            (126 if a.get("banked") else 78)
+                            detail_height(a)
                             if a["id"] in self.expanded
                             else 0
                         )
@@ -946,25 +963,25 @@ class Screens:
             y += 12
             c.box(18, y, width, 48, self.t.soft, 10)
             Spinner(c, 28, y + 17)
+            cancelling = self.busy == "cancelling"
+            can_copy = not cancelling and bool(self.login_url)
             c.label(
-                50,
-                y,
-                width - 140,
-                48,
-                "Finish sign-in in your browser"
-                if self.busy == "add"
-                else "Cancelling sign-in…",
+                50, y, width - (182 if can_copy else 84), 48,
+                "Cancelling sign-in…" if cancelling else "Finish sign-in in your browser",
             )
+            if can_copy:
+                c.button(
+                    width - 128, y + 8, 94, 32, self.copy_login_link,
+                    "Copied" if self.link_copied else "Copy link",
+                    "tick" if self.link_copied else "link",
+                    tip="Sign-in link copied" if self.link_copied else "Copy sign-in link",
+                    primary=True, size=12, ico=14,
+                )
             c.button(
-                width - 82,
-                y + 8,
-                88,
-                32,
+                width - 26, y + 8, 32, 32,
                 lambda: self.send("cancel"),
-                "Cancel",
-                "cross",
-                primary=True,
-                size=12,
+                symbol="cross", tip="Cancel browser sign-in (Esc)",
+                primary=True, disabled=cancelling,
             )
             y += 48
         return y + 14

@@ -3,6 +3,7 @@
 import os, tempfile, sys, time, traceback
 from pathlib import Path
 from copy import deepcopy
+from unittest.mock import patch
 
 root = Path(tempfile.mkdtemp())
 os.environ["REALM_DATA_HOME"] = str(root)
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from realm import *
 from screens import SAMPLES
 from widgets import Button
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QPushButton, QLabel
 
 out = Path(sys.argv[1])
 out.mkdir(exist_ok=True)
@@ -95,6 +96,7 @@ def run():
             plan=plan,
             name=name.split()[0].lower() + "@example.com",
             signedIn=True,
+            updated=1700000000000,
         )
         a["email"] = a["name"]
         for m, amount, label in zip(a["limits"], v, ["Sun 18:02", "Thu 14:25"]):
@@ -117,6 +119,34 @@ def run():
     assert ui.sent == ("select", dict(id="marin"))
     click("Details for morgan@example.com")
     capture("Expanded")
+    assert ui.t.bg == "#111111"
+
+    # Incomplete server responses must not move weekly readings to the 5-hour column.
+    row = rows[2]
+    original = deepcopy(row)
+    row.update(limits=row["limits"][1:], stale=True)
+    ui.draw()
+    capture("Partial")
+    labels = {l.accessibleName(): l for l in ui.findChildren(QLabel) if l.isVisible()}
+    hourly = labels["5-hour remaining, unavailable"]
+    weekly = labels["Weekly remaining, 32%"]
+    assert hourly.x() < weekly.x()
+    assert hourly.text() == "—" and weekly.text() == "32%"
+    assert not next(b for b in buttons() if b.text() == "Use reset…").isEnabled()
+    row.update(email="different@example.com", stale=False)
+    ui.draw()
+    pump()
+    assert not any(b.text() == "Use reset…" for b in buttons())
+    row.update(limits=[], signedIn=False, banked=0)
+    ui.draw()
+    capture("Expired")
+    for target in (row["name"], "Switch to " + row["name"]):
+        assert not next(b for b in buttons() if b.accessibleName() == target).isEnabled()
+    assert not any(b.text() == "Use reset…" for b in buttons())
+    row.clear()
+    row.update(original)
+    ui.draw()
+    pump()
 
     def close_dialog():
         d = QApplication.activeModalWidget()
@@ -204,8 +234,41 @@ def run():
     ui.state.update(busy="add")
     ui.draw()
     capture("SignIn")
-    ui.back()
-    assert ui.sent == ("cancel", {})
+    assert not any(b.text() == "Copy link" for b in buttons())
+    # Leave the desktop clipboard and browser untouched, even on real VMs.
+    with patch.object(QApplication, "clipboard") as clipboard:
+        with patch.object(ui, "process") as process, patch.object(
+            QDesktopServices, "openUrl", return_value=False
+        ) as browser:
+            process.canReadLine.side_effect = [True, False]
+            process.readLine.return_value = b'{"browser":"https://auth.openai.com/example"}'
+            ui.receive()
+            browser.assert_called_once()
+            assert ui.login_url == "https://auth.openai.com/example"
+            assert "Copy the link" in ui.local_error
+            assert ui.busy == "add"
+            ui.local_error = ""
+        ui.draw()
+        capture("CopyLink")
+        clipboard.return_value.text.return_value = ui.login_url
+        click("Copy link")
+        clipboard.return_value.setText.assert_called_once_with(ui.login_url)
+        assert any(b.text() == "Copied" for b in buttons())
+        ui.reset_copy_feedback()
+        pump()
+        assert any(b.text() == "Copy link" for b in buttons())
+        ui.back()
+        assert ui.sent == ("cancel", {})
+        ui.state.update(busy="cancelling")
+        ui.draw()
+        pump()
+        assert not any(b.text() in ("Copy link", "Copied") for b in buttons())
+        ui.copy_login_link()
+        assert clipboard.return_value.setText.call_count == 1
+        clipboard.return_value.text.return_value = "something else"
+        ui.clear_login_link()
+        clipboard.return_value.clear.assert_not_called()
+        assert ui.login_url is None
     ui.state.update(busy="", error="Could not update accounts.")
     ui.draw()
     capture("Error")

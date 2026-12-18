@@ -6,14 +6,61 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QProcess
+from PySide6.QtCore import QCoreApplication, QEvent, QProcess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from integration import companion_format, focus
 
 
 class DesktopIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def await_focus(self, expect_failure=False):
+        start = time.monotonic()
+        failed = []
+        focus(43, lambda: failed.append(True))
+        self.assertLess(time.monotonic() - start, .25)
+        while self.app.findChildren(QProcess) and time.monotonic() - start < 4:
+            self.app.processEvents()
+            self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+            time.sleep(.01)
+        self.assertFalse(self.app.findChildren(QProcess))
+        self.assertEqual(failed, [True] if expect_failure else [])
+
+    def test_unavailable_window_feedback(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"PATH": tmp, "DISPLAY": ":99"}, clear=True
+        ):
+            self.await_focus(expect_failure=True)
+            executable = Path(tmp) / "wmctrl"
+            executable.write_text("#!/bin/sh\necho '0x12 0 42 other'\n")
+            executable.chmod(0o700)
+            self.await_focus(expect_failure=True)
+
+    def test_wayland_focus(self):
+        for tool, variable, command in [
+            ("hyprctl", "HYPRLAND_INSTANCE_SIGNATURE", 'dispatch hl.dsp.focus({ window = "pid:43" })'),
+            ("swaymsg", "SWAYSOCK", "[pid=43] focus"),
+        ]:
+            with self.subTest(tool), tempfile.TemporaryDirectory() as tmp, patch.dict(
+                os.environ, {"PATH": tmp, variable: "test", "WAYLAND_DISPLAY": "wayland-0"},
+                clear=True,
+            ):
+                executable = Path(tmp) / tool
+                executable.write_text(
+                    '#!/bin/sh\necho "$@" > "$PATH/result"\necho ok\n'
+                )
+                executable.chmod(0o700)
+                for invalid in (-1, 0, True, "43", 2**32):
+                    focus(invalid)
+                    self.assertFalse(self.app.findChildren(QProcess))
+                self.await_focus()
+                self.assertEqual((Path(tmp) / "result").read_text().strip(), command)
+
     def test_installer_arch(self):
         for machine, deb, rpm in [
             ("aarch64", "arm64", "aarch64"),
@@ -31,7 +78,6 @@ class DesktopIntegration(unittest.TestCase):
         self.assertIsNone(companion_format("riscv64", True, False))
 
     def test_focus(self):
-        app = QCoreApplication.instance() or QCoreApplication([])
         original = dict(os.environ)
         try:
             with tempfile.TemporaryDirectory() as tmp:
@@ -43,6 +89,7 @@ class DesktopIntegration(unittest.TestCase):
 if [ "$1" = "-lp" ]; then
     /bin/sleep .4
     echo '0x12 0 42 workspace first'
+    echo 'garbage 0 43 invalid'
     echo '0x24 0 43 workspace second'
 else
     echo "$@" > "$RESULT"
@@ -52,14 +99,17 @@ fi
                 tool.chmod(0o700)
                 os.environ.pop("DISPLAY", None)
                 focus(43)
-                self.assertFalse(app.findChildren(QProcess))
+                self.assertFalse(self.app.findChildren(QProcess))
                 os.environ["DISPLAY"] = ":99"
-                start = time.monotonic()
-                focus(43)
-                self.assertLess(time.monotonic() - start, .25)
-                while time.monotonic() - start < 4 and not output.exists():
-                    app.processEvents()
-                    time.sleep(.01)
+                self.await_focus()
+                self.assertEqual(output.read_text().strip(), "-ia 0x24")
+                output.unlink()
+                # Hyprland reports some failures on stdout with a successful exit.
+                os.environ.update(WAYLAND_DISPLAY="wayland-0", HYPRLAND_INSTANCE_SIGNATURE="test")
+                native = Path(tmp) / "hyprctl"
+                native.write_text("#!/bin/sh\necho 'window not found'\n")
+                native.chmod(0o700)
+                self.await_focus()
                 self.assertEqual(output.read_text().strip(), "-ia 0x24")
         finally:
             os.environ.clear()

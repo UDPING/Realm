@@ -8,8 +8,16 @@ const root = join(homedir(), 'Library/Application Support/Codex Model Accounts')
 const socket = join(root, 'control.sock');
 const cli = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
 
-export async function serveAccountControl(handle) {
-  await rm(socket, { force: true });
+function safeMessage(error) {
+  // JSON parse errors can contain raw credentials and filesystem errors can
+  // contain personal paths. Neither belongs in a dialog or launch log.
+  return error.code != null || error instanceof SyntaxError || error instanceof TypeError
+    ? 'Could not complete the account request. Check the session and try again.'
+    : error.message;
+}
+
+export async function serveAccountControl(handle, path = socket) {
+  await rm(path, { force: true });
   const server = createServer(connection => {
     let buffer = '';
     connection.setEncoding('utf8');
@@ -19,27 +27,32 @@ export async function serveAccountControl(handle) {
       if (buffer.length > 4096) return connection.destroy();
       const end = buffer.indexOf('\n');
       if (end < 0) return;
-      connection.pause();
+      connection.removeAllListeners('data');
+      // Keep consuming EOF so cancellation reaches a pending browser login.
+      connection.resume();
       let request;
       try { request = JSON.parse(buffer.slice(0, end)); } catch { return connection.destroy(); }
       const lifetime = new AbortController();
       const cancel = () => lifetime.abort();
       connection.once('end', cancel);
       connection.once('close', cancel);
-      Promise.resolve().then(() => handle(request, lifetime.signal)).then(
+      Promise.resolve().then(() => handle(request, lifetime.signal,
+        request.action === 'add' && request.streamLogin === true
+          ? url => connection.write(JSON.stringify({ browser: url }) + '\n')
+          : undefined)).then(
         result => connection.end(JSON.stringify({ result }) + '\n'),
-        error => connection.end(JSON.stringify({ error: error.message }) + '\n')
+        error => connection.end(JSON.stringify({ error: safeMessage(error) }) + '\n')
       );
     });
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(socket, resolve);
+    server.listen(path, resolve);
   });
-  await chmod(socket, 0o600);
+  await chmod(path, 0o600);
   return async () => {
     server.close();
-    await rm(socket, { force: true });
+    await rm(path, { force: true });
   };
 }
 
@@ -51,7 +64,19 @@ function remote(request, signal) {
     connection.setEncoding('utf8');
     connection.setTimeout(11 * 60_000, () => connection.destroy(new Error('Account request timed out.')));
     connection.on('connect', () => connection.write(JSON.stringify(request) + '\n'));
-    connection.on('data', data => { text += data; });
+    connection.on('data', data => {
+      text += data;
+      if (text.length > 1_048_576) return connection.destroy(new Error('Account response too large.'));
+      while (text.includes('\n')) {
+        const end = text.indexOf('\n');
+        let message;
+        try { message = JSON.parse(text.slice(0, end)); }
+        catch { return connection.destroy(new Error('Invalid account response.')); }
+        if (!request.streamLogin || typeof message.browser !== 'string') break;
+        process.stdout.write(JSON.stringify({ browser: message.browser }) + '\n');
+        text = text.slice(end + 1);
+      }
+    });
     connection.on('error', reject);
     connection.on('end', () => {
       try {
@@ -73,7 +98,7 @@ if (process.argv[1]?.endsWith('/account-control.mjs')) {
   let unlock;
   try {
     let result;
-    try { result = await remote({ action, id }, lifetime.signal); }
+    try { result = await remote({ action, id, streamLogin: watchInput }, lifetime.signal); }
     catch (error) {
       if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error;
       const live = await createLiveAccounts(cli, {
@@ -85,15 +110,19 @@ if (process.argv[1]?.endsWith('/account-control.mjs')) {
         lifetime.signal.throwIfAborted();
         const cancel = () => live.cancel();
         lifetime.signal.addEventListener('abort', cancel, { once: true });
-        try { await live.add(); result = live.snapshot(); }
-        finally { lifetime.signal.removeEventListener('abort', cancel); }
+        try {
+          await live.add(watchInput ? url => console.log(JSON.stringify({ browser: url })) : undefined);
+          result = live.snapshot();
+        } finally {
+          lifetime.signal.removeEventListener('abort', cancel);
+        }
       }
       else if (action === 'remove') { await live.removeAccount(id); result = live.snapshot(); }
       else throw new Error('Open Codex with Realm before switching accounts.');
     }
     console.log(JSON.stringify(result));
   } catch (error) {
-    console.error(error.message);
+    if (!lifetime.signal.aborted) console.error(safeMessage(error));
     process.exitCode = 1;
   } finally { if (watchInput) process.stdin.destroy(); await unlock?.(); }
 }

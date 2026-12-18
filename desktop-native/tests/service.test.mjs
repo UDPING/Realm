@@ -242,6 +242,7 @@ test("sign-in, cancellation, URL validation, duplicate login and identity fallba
   q.scenario({ email: "SKY@example.test" });
   assert.match((await q.act("add")).error, /already added/);
   assert.equal(q.state().accounts.length, 2);
+  assert.deepEqual(readdirSync(join(q.root, "profiles")), [a.id]);
   q.scenario({ live: true });
   await q.poll();
   assert.equal(q.row(a.id).displayName, "Live Profile");
@@ -274,6 +275,10 @@ test("parallel polling, throttle, retry, and two-step sign-out removal", async (
   q.send("poll", { interval: 30 });
   await sleep(100);
   assert.equal(q.calls("account/rateLimits/read").length, count);
+  q.scenario({ expired: b.name });
+  await q.poll(61);
+  await q.poll();
+  assert.equal(q.row(b.id).signedIn, false);
   q.scenario({ revoked: b.name });
   await q.poll(61);
   assert.ok(!q.row(a.id).stale);
@@ -335,7 +340,9 @@ test("workspace protection, managed desktop routing, in-flight switching, persis
   assert.ok((await q.act("select", { id: a.id })).error);
   assert.equal(q.state().selected, "first");
   q.scenario({});
+  const beforeSwitch = q.calls("account/rateLimits/read").length;
   assert.equal((await q.act("select", { id: a.id })).selected, a.id);
+  assert.equal(q.calls("account/rateLimits/read").length, beforeSwitch);
   assert.ok((await q.act("remove", { id: a.id })).error);
   const pending = fetch(url + "/responses", {
     method: "POST",
@@ -542,5 +549,59 @@ test("private service files, registry projection and malformed credentials", asy
   writeFileSync(auth, "fixture-only");
   assert.ok((await q.act("select", { id: a.id })).error);
   assert.equal(q.state().selected, "first");
+  await q.close();
+});
+
+test("missing login is retained, reauthentication replaces only that profile", async (t) => {
+  const q = await setup(t);
+  const a = await q.add("repair@example.test");
+  const old = join(q.root, "profiles", a.id, "state", "auth.json");
+  rmSync(old);
+  q.scenario({});
+  await q.poll();
+  await q.poll();
+  assert.equal(q.row(a.id).signedIn, false);
+  const next = await q.add(a.name);
+  assert.notEqual(next.id, a.id);
+  assert.equal(q.row(a.id), undefined);
+  await q.quit();
+  await q.start();
+  assert.equal(q.state().accounts.length, 2);
+  assert.ok(q.row(next.id));
+});
+
+test("a substituted profile cannot change identity on the next poll", async (t) => {
+  const q = await setup(t);
+  const a = await q.add("one@example.test");
+  const b = await q.add("two@example.test");
+  const auth = id => join(q.root, "profiles", id, "state", "auth.json");
+  copyFileSync(auth(b.id), auth(a.id));
+  await q.poll();
+  assert.equal(q.row(a.id).stale, true);
+  assert.equal(q.row(a.id).name, a.name);
+  assert.equal(q.row(a.id).binding, undefined);
+});
+
+test("warm switches share fresh limits and expired data is fetched again", async t => {
+  const q = await setup(t);
+  const a = await q.add("studio@example.test");
+  const b = await q.add("personal@example.test");
+  assert.equal((await q.act("open", { path:q.desktop })).connection, "connected");
+  const reads = () => q.calls("account/rateLimits/read").length;
+  const before = reads();
+  const times = [];
+  for (let i = 0; i < 12; i++) {
+    const id = i % 2 ? b.id : a.id;
+    const start = performance.now();
+    assert.equal((await q.act("select", {id})).selected, id);
+    times.push(performance.now() - start);
+  }
+  times.sort((x,y) => x-y);
+  t.diagnostic("Median fixture switch " + ((times[5] + times[6]) / 2).toFixed(1)
+    + " ms, extra limit reads " + (reads() - before));
+  assert.equal(reads(), before);
+  q.advance(31);
+  assert.equal((await q.act("select", {id:a.id})).selected, a.id);
+  assert.equal(reads(), before + 1);
   await q.close();
 });

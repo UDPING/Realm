@@ -43,7 +43,7 @@ for name in ("update.mjs", "public.pem"):
     shutil.copy2(source.parent / "updates" / name, out)
 from shared import shared
 
-shared(mac, out, windows=win)
+shared(mac, out)
 for f in [
     "codex-LICENSE",
     "codex-NOTICE",

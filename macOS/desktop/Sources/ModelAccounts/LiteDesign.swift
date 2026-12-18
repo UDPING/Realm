@@ -4,7 +4,11 @@ enum LitePalette {
     @MainActor static let codexIcon = Bundle.main.url(forResource: "codex-light", withExtension: "png")
         .flatMap { NSImage(contentsOf: $0) } ?? NSImage(named: "codex-dark")
 
-    static func window(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(red: 28/255, green: 28/255, blue: 30/255) : Color(white: 250/255) }
+    static func window(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(.displayP3, red: 17/255, green: 17/255, blue: 17/255)
+            : Color(white: 250/255)
+    }
     static func card(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(red: 48/255, green: 48/255, blue: 51/255) : .white }
     static func accent(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(white: 244/255) : Color(red: 34/255, green: 34/255, blue: 38/255)

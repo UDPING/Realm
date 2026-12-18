@@ -20,6 +20,39 @@ struct ControllerTests {
         try await test(controller, root)
     }
 
+    @Test func signInLinkValidation() {
+        for address in ["http://auth.openai.com", "https://auth.openai.com.example.test",
+                        "https://user@auth.openai.com", "https://chatgpt.com:8443", "file:///tmp/test"] {
+            #expect(CodexController.signInURL(#"{"browser":"\#(address)"}"#) == nil)
+        }
+        #expect(CodexController.signInURL(#"{"browser":"https://auth.openai.com/example"}"#) != nil)
+    }
+
+    @Test func browserFailureStillAllowsCopyAndCancel() async throws {
+        try await isolated { _, root in
+            let controller = CodexController(storage: root, manualSession: true, openLogin: { _ in false })
+            controller.refresh()
+            let mock = """
+            console.log(JSON.stringify({browser:"https://auth.openai.com/example"}));
+            process.stdin.resume();
+            setTimeout(() => process.exit(1), 4000).unref();
+            """
+            try mock.write(to: root.appending(path: "runtime/account-control.mjs"), atomically: true, encoding: .utf8)
+            let signIn = Task { await controller.addAccount() }
+            for _ in 0..<100 {
+                if controller.loginURL != nil { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(controller.loginURL?.host() == "auth.openai.com")
+            #expect(controller.error?.contains("Copy") == true)
+            controller.cancelLogin()
+            await signIn.value
+            #expect(controller.loginURL == nil)
+            #expect(controller.accountAction == nil)
+            #expect(!controller.cancellingLogin)
+        }
+    }
+
     @Test func registryRecovery() async throws {
         try await isolated { controller, root in
             let registry = root.appending(path: "accounts.json")

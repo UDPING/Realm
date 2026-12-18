@@ -99,8 +99,17 @@ struct AccountsView: View {
                     Text(controller.cancellingLogin ? "Cancelling sign-in…" : "Finish sign-in in your browser")
                         .font(.system(size: 12))
                     Spacer()
+                    if controller.loginURL != nil {
+                        Button(action: controller.copyLoginLink) {
+                            Label(controller.linkCopied ? "Copied" : "Copy link",
+                                  systemImage: controller.linkCopied ? "checkmark" : "link")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(LiteButtonStyle(prominent: true))
+                        .help("Open this link in any browser on this Mac")
+                    }
                     Button(action: controller.cancelLogin) {
-                        Label("Cancel", systemImage: "xmark")
+                        Label("Cancel", systemImage: "xmark").labelStyle(.iconOnly)
                     }
                         .buttonStyle(LiteButtonStyle(prominent: true))
                         .help("Cancel browser sign-in (Esc)")

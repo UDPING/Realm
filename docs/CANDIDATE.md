@@ -1,0 +1,35 @@
+# Realm desktop candidate
+
+**Release status — held for validation.** The local candidates retain the 1.6.1 version number. They differ from the published 1.6.1 binaries. Do not use their checksums in a public update manifest.
+
+## Changes under review
+
+- Expanded rows pair each limit with its renewal time. The gold and lavender indicators match the Mono gauge. Banked resets appear only when the balance is positive.
+- **Copy link** lets you finish Add Account in another browser on the same computer. The helper validates the destination and streams the link over private IPC. A failed default browser no longer cancels sign-in.
+- Missing or expired sign-ins stay listed. Add the same secondary account to repair a missing or expired login. Repeated explicit revocations can hide an inactive secondary account. The active and workspace accounts are protected. Removal retains local profiles for recovery.
+- Selection and removal check the latest registry state in the write queue. New secondary profiles check their saved account identifier before use. Mac model discovery retries after transient errors and checks the selected account again after asynchronous reads.
+- Switches reuse fresh usage for up to 30 seconds, while still validating the target session and catalog. All platforms now load the same usage and reset RPC implementation.
+- Mac reset retries reuse the original request key across helper restarts. Automated tests use simulated credits exclusively.
+
+## Verification matrix
+
+| Environment | Verified | Outstanding |
+| --- | --- | --- |
+| Mac, Apple silicon | 14 Swift tests, 14 Node tests, 11 isolated service tests with bundled Node 22.22.0, universal slices, signature and mounted DMG checks | Intel hardware, clean-machine upgrade, live managed desktop switching |
+| Mac, installed Codex | Three foreground checks retained the original process. Three authorized read-only identity, usage and catalog probes succeeded. Three isolated gateway catalog requests returned 200. Credential files and registry compared equal before and after. Sign-in link creation and cancellation left no temporary profile. | Completed browser authorization, real inference with a newly selected account |
+| Windows 11 Arm, Parallels, x64 translation | Installation, same-version replacement, launch, preferences, uninstall, 15 service and updater tests, two activation tests, GUI and startup. Three restores of the same real Codex process took 46–47 ms at 25 ms polling resolution. | Windows 10, native x64 hardware, signed-in switching and updates to a higher version |
+| Fedora Arm, Parallels, Hyprland | Source build with guest Qt, four integration tests, 11 service tests, GUI suite, manual launch, layout, empty state, settings and exit. Installed desktop companion and verified its RPM against the vendor key in an isolated database. Three live window transfers returned focus to the expected Codex PID. | Browser sign-in with a working desktop portal, final Debian and AppImage packages on both architectures, fresh install and upgrade |
+
+The current Hyprland dispatcher uses Lua. Its replacement was exercised against a live Wayland window after the older command failed. The Windows test binary predates this Linux-only dispatcher change. Rebuild all targets together before publication.
+
+## Measurements
+
+Three paired runs compared commit `7914348` with the candidate on the same Mac using bundled Node 22.22.0. Each run alternated between two fixture accounts 12 times after initial refresh. The median of the three run medians fell from 64.2 ms to 38.7 ms (about 40%). Additional limit reads fell from 12 to zero per run. A separate test advanced the clock by 31 seconds and verified a fresh read. These timings include the fixture polling delay and exclude real network latency.
+
+A single Windows launch sample changed from 1,679 ms and 107 MiB to 1,642 ms and 108 MiB. The warm candidate sample was 913 ms and 108 MiB. These samples do not establish a startup or memory improvement.
+
+## Security and distribution
+
+The [storage guide](PRIVACY.md) explains credential files, local recovery and clipboard history. Existing credentials were not migrated. The account helper still requires readable files. Platform vault integration and encrypted migration remain unverified. The Mac candidate is ad hoc signed and the Windows installer has no Authenticode signature.
+
+Before release, rerun the platform matrix on the final versioned packages, validate the updater and uninstaller, inspect each payload for private data and verify the signed update manifest and checksums. Do not use personal profiles for destructive tests.
