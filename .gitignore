@@ -11,3 +11,15 @@ dist/
 .env*
 node_modules/
 !updates/public.pem
+
+# Local account state, authorization and test captures
+.codex/
+auth.json
+accounts.json
+accounts.json.*
+preferences.ini
+launcher.log
+*.jsonl
+*.pfx
+*.keychain-db
+QA/

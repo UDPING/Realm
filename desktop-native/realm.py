@@ -571,6 +571,38 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         event.accept()
 
 
+def linux_event_loop(app, ui):
+    # A KeyboardInterrupt crossing a Qt callback can abort the frozen app.
+    # Wake the event loop without polling and run the normal close handler there.
+    import os
+    import signal
+    from PySide6.QtCore import QSocketNotifier
+
+    read_fd, write_fd = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    notifier = QSocketNotifier(read_fd, QSocketNotifier.Type.Read)
+    watched = (signal.SIGINT, signal.SIGTERM)
+
+    def handle_signal(*_):
+        pending = os.read(read_fd, 4096)
+        if any(sig in pending for sig in watched) and not ui.closing:
+            ui.close()
+
+    notifier.activated.connect(handle_signal)
+    previous = signal.set_wakeup_fd(write_fd)
+    handlers = {}
+    try:
+        for sig in watched:
+            handlers[sig] = signal.signal(sig, lambda *_: None)
+        return app.exec()
+    finally:
+        notifier.setEnabled(False)
+        signal.set_wakeup_fd(previous)
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+        os.close(read_fd)
+        os.close(write_fd)
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Realm")
@@ -588,9 +620,10 @@ def main():
     (ROOT / "activate").touch()
     ui = Realm()
     ui.show()
-    result = app.exec()
-    lock.unlock()
-    return result
+    try:
+        return linux_event_loop(app, ui) if sys.platform == "linux" else app.exec()
+    finally:
+        lock.unlock()
 
 
 if __name__ == "__main__":
