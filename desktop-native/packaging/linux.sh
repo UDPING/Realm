@@ -39,7 +39,7 @@ install -m755 "$src/node" "$src/codex" "$app/"
 install -m644 "$src/public.pem" "$src"/{update,download,service,live-accounts,model-gateway,inspect}.mjs "$src"/*-LICENSE "$src"/codex-NOTICE "$src"/*.txt "$app/"
 cp -r "$src/assets" "$app/"
 # A build on a newer distribution can silently raise the package minimum.
-python3 "$scripts/check_glibc.py" "$app" "$glibc"
+python3 "$scripts/check_glibc.py" "$app" "$glibc" --arch "$arch"
 # Include distribution copyright for the actual native dependencies collected here.
 mkdir "$app/notices"
 python3 - "$app" <<'PY'

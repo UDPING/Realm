@@ -5,14 +5,19 @@ from pathlib import Path
 import struct
 
 
-def requirements(path):
+MACHINES = {'amd64': 62, 'arm64': 183}  # ELF e_machine
+
+
+def requirements(path, arch=None):
     """Read ELF64 little-endian version needs, ignoring exported versions."""
     with path.open('rb') as stream:
         header = stream.read(64)
         if not header.startswith(b'\x7fELF'):
             return
-        if header[4:6] != b'\x02\x01':
+        if len(header) != 64 or header[4:6] != b'\x02\x01':
             raise ValueError(f'Unsupported ELF format in {path.name}')
+        if arch and struct.unpack_from('<H', header, 18)[0] != MACHINES[arch]:
+            raise ValueError(f'{path.name} is not an {arch} binary')
         table, = struct.unpack_from('<Q', header, 40)
         size, count = struct.unpack_from('<HH', header, 58)
         if not table or size != 64 or not count:
@@ -42,13 +47,13 @@ def requirements(path):
                 pos += following
 
 
-def check(root, floor):
+def check(root, floor, arch=None):
     failures = []
     scanned = 0
     for path in sorted(root.rglob('*')):
         if path.is_symlink() or not path.is_file():
             continue
-        required = max(requirements(path), default=None)
+        required = max(requirements(path, arch), default=None)
         if required:
             scanned += 1
             if required > floor:
@@ -64,7 +69,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('floor', help='Oldest supported glibc version')
+    parser.add_argument('--arch', choices=MACHINES)
     args = parser.parse_args()
-    errors = check(args.root, tuple(map(int, args.floor.split('.'))))
+    errors = check(args.root, tuple(map(int, args.floor.split('.'))), args.arch)
     if errors:
         raise SystemExit('\n'.join(errors))

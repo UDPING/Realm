@@ -1,6 +1,6 @@
 #!/bin/bash
 # Post-install GUI smoke test. Run as a regular user on a dedicated Xvfb server.
-# Requires xdotool, xprop, timeout, and ImageMagick import (test machine only).
+# Requires desktop-file-validate, xdotool, xprop, timeout, and ImageMagick import (test machine only).
 set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -18,7 +18,18 @@ launch(){
     test -n "$id"
     xdotool windowfocus --sync "$id"
     sleep 1
-    xprop -id "$id" WM_CLASS
+    entry=/usr/share/applications/realm-native.desktop
+    if [[ $1 == *.AppImage && ! -f $entry ]]; then
+        entry="$XDG_DATA_HOME/applications/realm-native.desktop"
+        for size in 48 128 256 512; do
+            test -s "$XDG_DATA_HOME/icons/hicolor/${size}x${size}/apps/realm-native.png"
+        done
+    fi
+    desktop-file-validate "$entry"
+    grep -qx 'Icon=realm-native' "$entry"
+    class=$(sed -n 's/^StartupWMClass=//p' "$entry")
+    test -n "$class"
+    xprop -id "$id" WM_CLASS | grep -F ", \"$class\""
     test -f "$REALM_DATA_HOME/launcher.log"
     grep -q 'Realm started' "$REALM_DATA_HOME/launcher.log"
 }

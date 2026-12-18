@@ -37,7 +37,7 @@ register_icon() (
     icon=realm-native
     {
         printf '%s\n' '[Desktop Entry]' "$marker" 'Type=Application' 'Name=Realm' \
-            "Icon=$icon" 'StartupWMClass=realm-native' 'Categories=Utility;' 'Terminal=false'
+            "Icon=$icon" 'StartupWMClass=Realm' 'Categories=Utility;' 'Terminal=false'
         printf 'Exec="%s"\nTryExec=%s\n' "$APPIMAGE" "$APPIMAGE"
     } > "$tmp" || { rm -f "$tmp"; return 1; }
     if [ -f "$entry" ] && grep -qxF "$marker" "$entry"; then
