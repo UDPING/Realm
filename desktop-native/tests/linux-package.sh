@@ -19,8 +19,9 @@ launch(){
     xdotool windowfocus --sync "$id"
     sleep 1
     entry=/usr/share/applications/realm-native.desktop
-    if [[ $1 == *.AppImage && ! -f $entry ]]; then
+    if [[ ! -f $entry && ( $1 == *.AppImage || ( ${1##*/} == AppRun && -n ${APPIMAGE:-} ) ) ]]; then
         entry="$XDG_DATA_HOME/applications/realm-native.desktop"
+        grep -Fxq "Exec=\"${APPIMAGE:-$1}\"" "$entry"
         for size in 48 128 256 512; do
             test -s "$XDG_DATA_HOME/icons/hicolor/${size}x${size}/apps/realm-native.png"
         done
