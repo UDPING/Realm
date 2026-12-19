@@ -15,11 +15,11 @@ Realm lets you see which Codex account has room for another request. Compare fiv
 
 | Platform | Installer | Requirements |
 | --- | --- | --- |
-| macOS | [Universal DMG](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-macOS-universal.dmg) | macOS 14 or later, Apple silicon or Intel |
-| Windows | [Windows Setup](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Windows-x64.exe) | Windows 10 or 11, x64 |
-| Ubuntu & Debian | [Debian package](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Linux-amd64.deb) | amd64, glibc 2.36 or later |
-| Linux portable | [AppImage](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Linux-amd64.AppImage) | x86-64, glibc 2.36 or later, AppImage support |
-| Linux ARM64 | [Debian package](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Linux-arm64.deb) · [AppImage](https://github.com/UDPING/Realm/releases/download/v1.6.1/Realm-1.6.1-Linux-arm64.AppImage) | aarch64, glibc 2.39 or later |
+| macOS | [Universal DMG](https://github.com/UDPING/Realm/releases/download/v1.6.2/Realm-1.6.2-macOS-universal.dmg) | macOS 14 or later, Apple silicon or Intel |
+| Windows | [Windows Setup](https://github.com/UDPING/Realm/releases/download/v1.6.2/Realm-1.6.2-Windows-x64.exe) | Windows 10 or 11, x64 |
+| Ubuntu & Debian | [Debian package](https://github.com/UDPING/Realm/releases/download/v1.6.2/Realm-1.6.2-Linux-amd64.deb) | amd64, glibc 2.36 or later |
+| Linux portable | [AppImage](https://github.com/UDPING/Realm/releases/download/v1.6.2/Realm-1.6.2-Linux-amd64.AppImage) | x86-64, glibc 2.36 or later, AppImage support |
+| Linux ARM64 | [Debian package](https://github.com/UDPING/Realm/releases/download/v1.6.2/Realm-1.6.2-Linux-arm64.deb) · [AppImage](https://github.com/UDPING/Realm/releases/download/v1.6.2/Realm-1.6.2-Linux-arm64.AppImage) | aarch64, glibc 2.39 or later |
 
 Realm includes its runtimes. Online features require a compatible ChatGPT desktop app with Codex and a signed-in account. These builds are independent community software. The Mac app is ad hoc signed and the Windows installer is unsigned. Your OS may restrict installation. [Read the release checks](docs/VALIDATION.md) before using real accounts.
 
@@ -28,7 +28,7 @@ Realm includes its runtimes. Online features require a compatible ChatGPT deskto
 1. **Install Realm.** On Mac, drag Realm into Applications. On Windows, run Setup and open **Realm (Codex)** from Start. On Linux, use your package installer or allow the AppImage to run in file properties.
 2. **Pick a layout.** Try the sample accounts, then choose Mono or Classic. You can switch layouts in Settings.
 3. **Connect Codex.** On Mac, install ChatGPT in Applications and sign in once. Finish any open work and quit the standard desktop app yourself. Open Codex through the icon in Realm. Windows and Linux can also guide you through installing the companion.
-4. **Add an account** with **+**. Finish sign-in in your browser. Wait for the current response to finish, then choose an account to use for the next request.
+4. **Add an account** with **+**. Finish sign-in in your browser or choose **Copy link** to use a different browser on this computer. Keep the link private. Wait for the current response to finish, then choose an account to use for the next request.
 
 ## Two layouts
 
@@ -36,12 +36,12 @@ Realm includes its runtimes. Online features require a compatible ChatGPT deskto
 <tr>
 <td width="50%" valign="top">
 <strong>Mono</strong>
-<p>Gold shows the five-hour balance. Lavender shows the week. Select the dial to switch between reset times and countdowns.</p>
+<p>Gold shows the five-hour balance. Lavender shows the week. Accounts with just a weekly limit get a single lavender ring. Select the dial to switch between reset times and countdowns.</p>
 <img src="website/assets/Mono0.png" alt="Mono with the active account above a horizontal strip of three example accounts">
 </td>
 <td width="50%" valign="top">
 <strong>Classic</strong>
-<p>Compare every account in one list. Expand a row to inspect limits or review an available banked reset before using it.</p>
+<p>Compare every account in one list. Expand a row to see each balance next to its reset time. If you have a banked reset, review it here before using it.</p>
 <img src="website/assets/Classic0.png" alt="Classic with five-hour and weekly balances in two columns">
 </td>
 </tr>
@@ -59,9 +59,11 @@ Use **⌘ F** on macOS or **Ctrl F** on Windows and Linux to search by email or 
 
 ## Updates
 
-Realm checks for stable releases automatically. The version control in Settings runs a manual check. The adjacent switch turns automatic updates on or off. Realm verifies the publisher’s Ed25519 signature and each package’s SHA-256 digest before installation.
+Realm checks for stable releases and downloads updates automatically. Use Settings to check manually or turn off automatic downloads. Realm verifies the Ed25519 signature on the release manifest and the SHA-256 digest of your package.
 
-Windows installs on a normal Realm exit. macOS and AppImage changes take effect on the next launch. Debian installations may request administrator approval through the system package manager. If installation is restricted, use the [latest release](https://github.com/UDPING/Realm/releases/latest).
+Starting in 1.6.2, choose **Restart to Update** when you’re ready, or **Later** to keep working. The download icon reopens the prompt. Finish your managed Codex session before restarting Realm. Debian may ask for administrator approval.
+
+If an earlier Windows build doesn’t offer the update, close Realm and run [Windows Setup](https://github.com/UDPING/Realm/releases/download/v1.6.2/Realm-1.6.2-Windows-x64.exe). It keeps your profiles and settings.
 
 ---
 

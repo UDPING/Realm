@@ -6,6 +6,8 @@ from widgets import (
     Gauge,
     Canvas,
     Spinner,
+    LIMIT_LABELS,
+    download_icon,
     limits,
     icon,
     font,
@@ -35,6 +37,10 @@ SAMPLES = [
 
 def pct(limit):
     return str(limit["remaining"]) + "%" if limit else "—"
+
+
+def reading_description(i, limit):
+    return LIMIT_LABELS[i] + " remaining, " + (pct(limit) if limit else "unavailable")
 
 
 def expiry(a):
@@ -73,7 +79,7 @@ class Screens:
             self.values.get(key) if self.motion else None,
             cb,
         )
-        self.values[key] = [w.get("remaining", 0) for w in limits(a)]
+        self.values[key] = g.amounts
         g.move(x - 3, y - 3)
         return g
 
@@ -85,21 +91,18 @@ class Screens:
         if small:
             c.button(x, 8, 32, 32, self.back, symbol="left", tip="Back (Esc)")
             c.label(x + 38, 8, 200, 32, "Settings", 18, 600)
-            c.button(
+            self.update_control = c.button(
                 x + w - 181,
                 9,
                 135,
                 30,
                 self.update_clicked,
                 self.update_label,
-                "reset",
+                "download" if self.update_state in ("ready", "downloading") else "reset",
                 size=11,
                 ico=14,
-                tip="Check for updates"
-                if self.update_state not in ("ready", "installed")
-                else "Quit to update"
-                if self.update_state == "installed" or self.update_target == "windows"
-                else "Install update",
+                tip="Review update" if self.update_state == "ready"
+                else self.update_label if self.update_job else "Check for updates",
                 quiet=True,
                 disabled=self.update_job is not None,
             )
@@ -198,7 +201,7 @@ class Screens:
         if not self.mono:
             gy -= 10
         self.ring(c, (mid - s // 2 if self.mono else tx), gy - s // 2, s, a, main=True)
-        for i, b in enumerate(limits(a)):
+        for i, b in limits(a).items():
             center = (
                 mid + (1 if i else -1) * w * 0.28
                 if self.mono
@@ -246,7 +249,7 @@ class Screens:
             self.ring(c, left, by + (rh - s) // 2, s, b)
             parts = [c.label(left + s + 7, by, 60, rh, b["id"], 11, 500)]
             if not self.mono:
-                for j, v in enumerate(limits(b)):
+                for j, v in limits(b).items():
                     parts.append(
                         c.label(
                             bx + bw - 126 + 49 * j, by, 44, rh, pct(v), 11, 500, RIGHT
@@ -337,6 +340,8 @@ class Screens:
 
     def header(self, c):
         w = self.width() - 36
+        updating = self.update_state in ("downloading", "installing")
+        available = self.update_state in ("ready", "failed") or updating
         launching = self.busy in ("open", "standard")
         if launching:
             Spinner(c, 30, 16, 16)
@@ -367,7 +372,8 @@ class Screens:
                         self.field.setSelection(end, start - end)
                     else:
                         self.field.setSelection(start, end - start)
-            self.field.setGeometry(64, 8, w - 126, 33)
+            extra = 38 if available else 0
+            self.field.setGeometry(64, 8, w - 126 - extra, 33)
             self.field.setPlaceholderText("Search by email or plan")
             self.field.setTextMargins(16, 0, 24, 0)
             self.field.setAccessibleName("Search accounts by email or plan")
@@ -375,7 +381,7 @@ class Screens:
                 icon("find", self.t.sub).pixmap(15, 15)
             )
             c.button(
-                w - 90,
+                w - 90 - extra,
                 11,
                 26,
                 26,
@@ -418,6 +424,21 @@ class Screens:
                 tip="Find accounts (Ctrl+F)",
                 ico=18,
             )
+        if available:
+            x = w - (92 if self.searching else 130)
+            installing = self.update_state == "installing"
+            self.update_control = c.button(
+                x, 8, 32, 32, self.toggle_update_details,
+                symbol="download" if not installing else "",
+                tip="Review update" if self.update_state == "ready" else self.update_label,
+                ico=19, disabled=installing,
+            )
+            if installing:
+                Spinner(c, x + 8, 16, 16)
+            elif self.update_state == "failed":
+                self.update_control.setIcon(icon("download", self.t.low))
+            else:
+                self.update_control.setIcon(download_icon(self.t, self.update_percent if updating else None))
         c.button(
             w - 54,
             8,
@@ -441,6 +462,44 @@ class Screens:
             ico=20,
             disabled=bool(self.busy),
         )
+
+    def update_prompt(self, c, y):
+        t = self.t
+        w = self.width() - 36
+        state = self.update_state
+        ready = state == "ready"
+        failed = state == "failed"
+        installing = state == "installing"
+        blocked = ready and not self.safe_update()
+        height = 60
+        c.box(18, y, w, height, t.card, 14, t.line)
+        tint = t.low if failed else t.arcs[1]
+        c.label(31, y + 19, 22, 22, "").setPixmap(icon("download", tint).pixmap(22, 22))
+        title = "Update failed" if failed else self.update_label
+        detail = ""
+        if ready:
+            detail = "Realm " + self.pending_version
+            if blocked:
+                detail = ("Waiting for Codex to close" if self.state["connection"] != "closed"
+                          else "Finishing account activity…")
+        elif failed:
+            detail = "Check your connection and retry."
+        elif installing:
+            detail = "Realm will reopen automatically."
+        width = w - (250 if ready else 192 if failed else 142)
+        self.update_title = c.label(62, y + (10 if detail else 20), width, 20, title, 13, 600)
+        if detail:
+            c.label(62, y + 30, width, 18, detail, 11, 400, LEFT, t.sub)
+        if not installing:
+            x = w - (182 if ready else 122 if failed else 42)
+            c.button(x, y + 14, 54, 32, self.later, "Hide" if state == "downloading" else "Later",
+                     size=12, quiet=True)
+        if ready:
+            c.button(w - 122, y + 14, 128, 32, self.restart_to_update, "Restart to Update",
+                     size=12, primary=True, disabled=blocked)
+        elif failed:
+            c.button(w - 62, y + 14, 68, 32, self.update_clicked, "Retry", size=12, primary=True)
+        return y + height + 8
 
     def focus_account(self, c, a, y):
         t = self.t
@@ -500,31 +559,41 @@ class Screens:
         gy = y + (106 if mono else 102)
         s = 84 if mono else 50
         values = limits(a)
-        cb = self.toggle_count if any(v.get("resetsAt") for v in values) else None
-        self.ring(
+        single = len(values) == 1
+        meter = (114 if mono else 104) if single else 116
+        gap = 24 if mono else 18
+        ring_x = mid - s // 2 if mono else x + 3
+        if single:
+            ring_x = mid - (s + gap + meter) // 2
+        cb = self.toggle_count if any(v.get("resetsAt") for v in values.values()) else None
+        ring = self.ring(
             c,
-            mid - s // 2 if mono else x + 3,
+            ring_x,
             gy - s // 2,
             s,
             a,
             cb,
             name if name != "Account" else a["name"],
             True,
-        ).setToolTip("Show renewal times" if self.countdown else "Show countdowns")
-        if not mono:
+        )
+        if cb:
+            ring.setToolTip("Show renewal times" if self.countdown else "Show countdowns")
+        if not mono and not single:
             c.box(mid + 30, gy - 18, 1, 37, t.line)
-        for i, v in enumerate(values):
-            cx = (
-                (mid + (1 if i else -1) * (w // 4 + 26))
-                if mono
-                else mid + 30 + (1 if i else -1) * (w - 90) // 4
-            )
+        for i, v in values.items():
+            if single:
+                cx = ring_x + s + gap + meter // 2
+            elif mono:
+                cx = mid + (1 if i else -1) * (w // 4 + 26)
+            else:
+                cx = mid + 30 + (1 if i else -1) * (w - 90) // 4
+            left = cx - meter // 2
             c.label(
-                cx - 55,
+                left,
                 gy - 37 if mono else gy - 34,
-                110,
+                meter,
                 17,
-                ["5-hour", "Weekly"][i],
+                LIMIT_LABELS[i],
                 12,
                 500,
                 CENTER,
@@ -540,7 +609,8 @@ class Screens:
             number = str(v.get("remaining", "—"))
             # Inter has taller figures than SF Rounded in the same metric frame.
             size = min(34, 26 + (self.width() - 440) // 10) if mono else 26
-            l = c.label(cx - 58, gy - 22, 116, 44, "", size, 500, CENTER, color)
+            l = c.label(left, gy - 22, meter, 44, "", size, 500, CENTER, color)
+            l.setAccessibleName(reading_description(i, v))
             l.setTextFormat(Qt.RichText)
             l.setText(
                 number
@@ -553,7 +623,7 @@ class Screens:
             reset = v.get("reset") or (
                 "Loading…" if a.get("loading") else "Unavailable"
             )
-            l = c.label(cx - 58, gy + 20, 116, 17, reset, 11, 400, CENTER, t.sub)
+            l = c.label(left, gy + 20, meter, 17, reset, 11, 400, CENTER, t.sub)
             if self.countdown and v.get("resetsAt"):
                 self.timers.append((l, v["resetsAt"]))
         if balance:
@@ -676,7 +746,7 @@ class Screens:
             l.setAttribute(Qt.WA_TransparentForMouseEvents)
         return y + 48
 
-    def row(self, c, a, y, w, rh):
+    def row(self, c, a, y, w, rh, columns):
         t = self.t
         bank = a.get("banked") or 0
         open_ = a["id"] in self.expanded
@@ -694,7 +764,7 @@ class Screens:
             c.label(33, y + rh // 2, 14, 16, "!", 12, 600, CENTER, t.low).setAttribute(
                 Qt.WA_TransparentForMouseEvents
             )
-        text_width = w - (89 if open_ else 197)
+        text_width = w - 89 if open_ else min(columns.values()) - 60
         l = c.label(50, y + rh // 2 - 18, text_width, 19, a["name"], 13, 500)
         l.setAttribute(Qt.WA_TransparentForMouseEvents)
         signed = a.get("signedIn") is False
@@ -726,31 +796,36 @@ class Screens:
             quiet=True,
             ico=14,
         )
+        values = limits(a)
         if not open_:
-            for i, v in enumerate(limits(a)):
-                c.label(
-                    w - 137 + i * 54, y, 44, rh, pct(v), 12, 500, RIGHT,
+            for i, v in values.items():
+                value = c.label(
+                    columns[i], y, 44, rh, pct(v), 12, 500, RIGHT,
                     self.reading_color(a, v),
-                ).setAttribute(Qt.WA_TransparentForMouseEvents)
+                )
+                value.setAccessibleName(reading_description(i, v))
+                value.setAttribute(Qt.WA_TransparentForMouseEvents)
             return y + rh
         y += rh
         c.box(16, y, w - 32, 1, t.line)
         if a.get("limits") and not signed:
-            c.box(w // 2, y + 13, 1, 30, t.line)
-            for i, v in enumerate(limits(a)):
-                left = 16 + i * (w // 2)
-                span = w // 2 - 32
-                tint = t.arcs[i] if self.mono and v and not a.get("stale") else t.sub
+            single = len(values) == 1
+            if not single:
+                c.box(w // 2, y + 13, 1, 30, t.line)
+            for i, v in values.items():
+                left = 16 if single else 16 + i * (w // 2)
+                span = w // len(values) - 32
+                tint = t.arcs[i] if (self.mono or single) and v and not a.get("stale") else t.sub
                 c.label(left, y + 11, 14, 14, "").setPixmap(
                     icon("calendar" if i else "clock", tint).pixmap(14, 14)
                 )
-                label = "Weekly" if i else "5-hour"
+                label = LIMIT_LABELS[i]
                 c.label(left + 19, y + 8, span - 79, 20, label, 12, 500, LEFT, t.sub)
                 value = c.label(
                     left + span - 56, y + 8, 56, 20, pct(v), 16, 600, RIGHT,
                     self.reading_color(a, v),
                 )
-                value.setAccessibleName(label + " remaining, " + (pct(v) if v else "unavailable"))
+                value.setAccessibleName(reading_description(i, v))
                 reset = v.get("reset")
                 renewal = "Resets " + reset if reset else "Time unavailable" if v else "Unavailable"
                 c.label(
@@ -835,6 +910,8 @@ class Screens:
         self.header(c)
         width = self.width() - 36
         y = 52 if self.mono else 54
+        if self.show_update:
+            y = self.update_prompt(c, y)
         query = self.query.strip().casefold()
         rows = [
             a
@@ -915,18 +992,6 @@ class Screens:
                     LEFT,
                     self.t.sub,
                 )
-                for i, k in enumerate(["5h", "Week"]):
-                    c.label(
-                        18 + width - 137 + 54 * i,
-                        y,
-                        44,
-                        15,
-                        k,
-                        11,
-                        500,
-                        RIGHT,
-                        self.t.sub,
-                    )
                 y += 19
             if others:
                 area = QScrollArea(c)
@@ -948,8 +1013,19 @@ class Screens:
                     > 325
                     else 0
                 )
+                # Mixed lists keep their two fixed columns. An all-weekly list
+                # needs only one heading, aligned with the numbers below it.
+                visible = sorted({i for a in others for i in limits(a)})
+                start = width - bar - 83 - 54 * (len(visible) - 1)
+                columns = {i: start + 54 * j for j, i in enumerate(visible)}
+                if not self.mono or self.searching:
+                    for i, left in columns.items():
+                        c.label(
+                            18 + left, y - 19, 44, 15, ("5h", "Week")[i],
+                            11, 500, RIGHT, self.t.sub,
+                        )
                 for a in others:
-                    n = self.row(body, a, n, width - bar, rh)
+                    n = self.row(body, a, n, width - bar, rh, columns)
                     if self.scroll_to == a["id"]:
                         self.scroll = n - 325
                 self.scroll_to = None

@@ -44,8 +44,9 @@ struct AccountFocus<Reset: View>: View {
                     reset().fixedSize()
                 }
             }
-            HStack(spacing: 10) {
-                if mono { metric("5-hour") }
+            let single = LimitArc.single(in: windows)
+            HStack(spacing: single == nil ? 10 : (mono ? 24 : 18)) {
+                if mono && single == nil { metric("5-hour") }
                 Button { countdown.toggle() } label: {
                     let title = account.title(alias: alias, profile: snapshot)
                     UsageGauge(name: title == "Account" ? account.name : title, windows: windows, stale: stale, mono: mono,
@@ -53,12 +54,16 @@ struct AccountFocus<Reset: View>: View {
                 }.buttonStyle(.plain)
                     .disabled(!windows.contains { $0.resetsAt != nil })
                     .help(countdown ? "Show renewal times" : "Show countdowns")
-                if !mono {
-                    metric("5-hour")
-                    Divider().frame(height: 37)
+                if let single {
+                    metric(single.rawValue).frame(width: mono ? 114 : 104)
+                } else {
+                    if !mono {
+                        metric("5-hour")
+                        Divider().frame(height: 37)
+                    }
+                    metric("Weekly")
                 }
-                metric("Weekly")
-            }
+            }.frame(maxWidth: .infinity)
             if mono { reset() }
         }
         .padding(.horizontal, mono ? 0 : 16)

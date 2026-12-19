@@ -36,4 +36,4 @@ with open('remove-files.nsh','w',encoding='utf8') as out:
 Path('size.nsh').write_text(f'!define KB {size//1024+1}\n')
 PY
 makensis -WX -V2 "-DPAYLOAD=$app" windows.nsi
-mv Realm-1.6.1-Windows-x64.exe "$out/"
+mv Realm-1.6.2-Windows-x64.exe "$out/"

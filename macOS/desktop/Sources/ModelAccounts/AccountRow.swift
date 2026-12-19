@@ -15,6 +15,7 @@ struct AccountRow: View {
     let message: String?
     let redeem: (CodexController.Usage) -> Void
     private var windows: [CodexController.Usage.Window] { snapshot?.limits ?? [] }
+    private var single: LimitArc? { LimitArc.single(in: windows) }
     let refreshing: Bool
     let stale: Bool
     let select: () -> Void
@@ -111,8 +112,9 @@ struct AccountRow: View {
                         }.font(.system(size: 11))
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if !expanded {
-                        reading("5-hour")
-                        reading("Weekly")
+                        if single != .weekly { reading("5-hour") }
+                        if single != .hourly { reading("Weekly") }
+                        else { Color.clear.frame(width: 44).accessibilityHidden(true) }
                     }
                 }.frame(height: height).contentShape(Rectangle())
             }
@@ -138,7 +140,7 @@ struct AccountRow: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .foregroundStyle(mono && !stale && window != nil ? tint : Color.secondary)
+                    .foregroundStyle((mono || single != nil) && !stale && window != nil ? tint : Color.secondary)
                 Text(label).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 reading(label)
@@ -162,9 +164,15 @@ struct AccountRow: View {
                     Text(signedOut ? "Sign-in expired" : refreshing ? "Loading limits…" : "Limits unavailable")
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 } else {
-                    limitColumn("5-hour", symbol: "clock", tint: LimitArc.hourly.tint(in: scheme))
-                    Rectangle().fill(LitePalette.separator(scheme)).frame(width: 1, height: 30)
-                    limitColumn("Weekly", symbol: "calendar", tint: LimitArc.weekly.tint(in: scheme))
+                    if single != .weekly {
+                        limitColumn("5-hour", symbol: "clock", tint: LimitArc.hourly.tint(in: scheme))
+                    }
+                    if single == nil {
+                        Rectangle().fill(LitePalette.separator(scheme)).frame(width: 1, height: 30)
+                    }
+                    if single != .hourly {
+                        limitColumn("Weekly", symbol: "calendar", tint: LimitArc.weekly.tint(in: scheme))
+                    }
                 }
             }.frame(height: 54)
             if let snapshot, let count = snapshot.banked, count > 0 {

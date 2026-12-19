@@ -12,6 +12,8 @@ LEFT = Qt.AlignLeft | Qt.AlignVCenter
 RIGHT = Qt.AlignRight | Qt.AlignVCenter
 CENTER = Qt.AlignCenter
 PATHS = {
+    "download": "M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2M12 7V17M8 13L12 17L16 13",
+    "alert": "M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2M12 7V13M12 17V17.2",
     "autoOn": "M8 5H16A7 7 0 0 1 16 19H8A7 7 0 0 1 8 5 M19 12A3 3 0 1 1 13 12A3 3 0 1 1 19 12M17 12H15",
     "autoOff": "M8 5H16A7 7 0 0 1 16 19H8A7 7 0 0 1 8 5 M11 12A3 3 0 1 1 5 12A3 3 0 1 1 11 12",
     "link": "M10 13Q13 16 16 13L20 9A4.25 4.25 0 0 0 14 3L11 6M14 11Q11 8 8 11L4 15A4.25 4.25 0 0 0 10 21L13 18",
@@ -60,6 +62,30 @@ def icon(name, color):
         sw = 3 if name == "pause" else 1.9
         svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{PATHS[name]}" fill="none" stroke="{color}" stroke-linecap="round" stroke-linejoin="round" stroke-width="{sw}"/></svg>'
         QSvgRenderer(svg.encode()).render(p)
+    p.end()
+    return QIcon(pix)
+
+
+def download_icon(theme, percent=None):
+    pix = QPixmap(72, 72)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    rect = QRectF(6, 6, 60, 60)
+    if percent is None:
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.arcs[1]))
+        p.drawEllipse(rect)
+    else:
+        p.setPen(QPen(QColor(theme.ink), 5, Qt.SolidLine, Qt.RoundCap))
+        p.setOpacity(0.16)
+        p.drawEllipse(rect)
+        p.setOpacity(1)
+        p.drawArc(rect, 90 * 16, -round(3.6 * percent * 16))
+    p.setPen(QPen(QColor(theme.bg if percent is None else theme.ink), 5, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(36, 21, 36, 50)
+    p.drawLine(24, 38, 36, 50)
+    p.drawLine(48, 38, 36, 50)
     p.end()
     return QIcon(pix)
 
@@ -118,9 +144,14 @@ class Palette:
         self.arcs = ("#f5e2a8", "#b8b0ff") if dark else ("#805712", "#5e4d9b")
 
 
+LIMIT_LABELS = ("5-hour", "Weekly")
+
+
 def limits(row):
+    # Keep the clock and calendar slots stable even if the API returns only one.
     windows = {x["label"]: x for x in row.get("limits", [])}
-    return [windows.get(k, {}) for k in ("5-hour", "Weekly")]
+    shown = {i: windows[k] for i, k in enumerate(LIMIT_LABELS) if k in windows}
+    return shown or {0: {}, 1: {}}  # No data yet. Don't infer a limit from the plan.
 
 
 def animate(parent, duration, fn, *, ease_in=False):
@@ -141,27 +172,27 @@ class Gauge(QPushButton):
         self.mono = mono
         self.letter = name[:1].upper()
         self.stale = row.get("stale")
-        values = [v.get("remaining") for v in limits(row)]
+        values = {i: v.get("remaining") for i, v in limits(row).items()}
         self.setAccessibleName(
             name
             + ", "
             + ", ".join(
-                k + " " + (str(v) + "%" if v != None else "unavailable")
-                for k, v in zip(["5-hour", "Weekly"], values)
+                LIMIT_LABELS[i] + " " + (str(v) + "%" if v is not None else "unavailable")
+                for i, v in values.items()
             )
         )
-        self.amounts = [v or 0 for v in values]
+        self.amounts = {i: v or 0 for i, v in values.items()}
         self.setFixedSize(size + 6, size + 6)
         if callback:
             self.clicked.connect(lambda: callback())
         else:
             self.setAttribute(Qt.WA_TransparentForMouseEvents)
             self.setFocusPolicy(Qt.NoFocus)
-        if previous is not None and previous != self.amounts:
+        if previous and previous.keys() == self.amounts.keys() and previous != self.amounts:
             target = self.amounts
 
             def frame(t):
-                self.amounts = [a + (b - a) * t for a, b in zip(previous, target)]
+                self.amounts = {i: previous[i] + (v - previous[i]) * t for i, v in target.items()}
                 self.update()
 
             self.motion = animate(self, 300, frame)
@@ -188,15 +219,19 @@ class Gauge(QPushButton):
                 )
                 p.rotate(6)
         p.setBrush(Qt.NoBrush)
-        for i, v in enumerate(self.amounts):
-            color = t.arcs[i] if self.mono else t.low if v <= 10 else t.accent
+        single = len(self.amounts) == 1
+        for i, v in self.amounts.items():
+            color = t.arcs[i] if self.mono or single else t.low if v <= 10 else t.accent
             direction = 1 if i else -1
+            start = 90 if single else 180 + direction * 7.2
+            sweep = -3.6 if single else direction * 1.656
+            opacity = 0.66 if i and not self.mono and not single else 1
             for amount, c, alpha in [
                 (100, t.accent, 0.10),
                 (
                     v,
                     color,
-                    (0.5 if self.stale else 1) * (0.66 if i and not self.mono else 1),
+                    (0.5 if self.stale else 1) * opacity,
                 ),
             ]:
                 if not amount:
@@ -205,8 +240,8 @@ class Gauge(QPushButton):
                 p.setPen(QPen(QColor(c), s * 0.062, Qt.SolidLine, Qt.RoundCap))
                 p.drawArc(
                     QRectF(-s / 2, -s / 2, s, s),
-                    round((180 + direction * 7.2) * 16),
-                    round(direction * 1.656 * amount * 16),
+                    round(start * 16),
+                    round(sweep * amount * 16),
                 )
         p.resetTransform()
         p.setOpacity(1)

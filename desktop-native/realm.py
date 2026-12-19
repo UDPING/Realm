@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
 )
 from screens import Screens
-from updater import Updates
+from updater import Updates, restart_linux
 from dialogs import Dialogs
 from integration import (
     Integration,
@@ -286,6 +286,7 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
     def poll(self):
         if (
             self.page != "welcome"
+            and self.update_state not in ("installing", "installed")
             and self.isVisible()
             and not self.isMinimized()
             and not self.busy
@@ -380,6 +381,8 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
             return self.send("cancel")
         elif self.searching:
             self.searching, self.query = False, ""
+        elif self.show_update:
+            return self.later()
         else:
             return
         self.draw(180)
@@ -461,6 +464,7 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         self.draw()
 
     def draw(self, duration=0):
+        self.update_control = self.update_title = None
         if self.list_area is not None:
             self.scroll = self.list_area.verticalScrollBar().value()
         self.list_area = None
@@ -621,9 +625,12 @@ def main():
     ui = Realm()
     ui.show()
     try:
-        return linux_event_loop(app, ui) if sys.platform == "linux" else app.exec()
+        result = linux_event_loop(app, ui) if sys.platform == "linux" else app.exec()
     finally:
         lock.unlock()
+    if ui.restart_after_exit and not restart_linux(ui.update_target):
+        QMessageBox.warning(None, "Realm", "Realm was updated. Open it again to continue.")
+    return result
 
 
 if __name__ == "__main__":

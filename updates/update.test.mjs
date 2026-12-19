@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import {
   authenticate,
+  pending,
+  saveReceipt,
   newer,
   receive,
   replaceImage,
@@ -107,4 +109,43 @@ test("Linux release entries bind architecture and package format independently",
   assert.equal(authenticate(arm, "armdeb", publicKey).name, "Realm-1.7.1-Linux-arm64.deb");
   for (const target of ["appimage", "deb", "mac", "windows", "__proto__"])
     assert.throws(() => authenticate(arm, target, publicKey));
+});
+
+test("deferred updates require a newer signed receipt and matching local payload", async t => {
+  const cache = await mkdtemp(join(tmpdir(), "realm-pending-"));
+  t.after(() => rm(cache, { recursive: true, force: true }));
+  const receipt = join(cache, "appimage.json");
+  const path = join(cache, "Realm-1.7.1-Linux-amd64.AppImage");
+  const check = () => pending(cache, "appimage", publicKey);
+  assert.deepEqual(await check(), { state: "none" });
+  await writeFile(receipt, envelope(doc));
+  assert.deepEqual(await check(), { state: "none" });
+  await writeFile(path, payload);
+  assert.deepEqual(await check(), { state: "ready", version: doc.version });
+  assert.deepEqual(await pending(cache, "appimage"), { state: "none" });
+  await writeFile(path, Buffer.alloc(payload.length));
+  assert.deepEqual(await check(), { state: "none" });
+  await writeFile(receipt, envelope({ ...doc, version: "1.6.1" }));
+  await writeFile(join(cache, "Realm-1.6.1-Linux-amd64.AppImage"), payload);
+  assert.deepEqual(await check(), { state: "none" });
+});
+
+test("a newer verified receipt supersedes only the previous target", async t => {
+  const cache = await mkdtemp(join(tmpdir(), "realm-receipt-"));
+  t.after(() => rm(cache, { recursive: true, force: true }));
+  const next = { ...doc, version: "1.7.2" };
+  const save = release => saveReceipt(cache, "appimage", envelope(release), publicKey);
+  const file = release => join(cache, "Realm-" + release.version + "-Linux-amd64.AppImage");
+  const other = join(cache, "Realm-1.7.1-Linux-arm64.AppImage");
+  for (const path of [file(doc), file(next), other]) await writeFile(path, payload);
+  await save(doc);
+  await assert.rejects(saveReceipt(cache, "appimage", envelope(next)));
+  assert.deepEqual(await readFile(file(doc)), payload);
+  await save(next);
+  await assert.rejects(readFile(file(doc)), { code: "ENOENT" });
+  await assert.rejects(save(doc));
+  assert.deepEqual(await readFile(other), payload);
+  assert.deepEqual(await pending(cache, "appimage", publicKey), {
+    state: "ready", version: next.version,
+  });
 });

@@ -22,7 +22,7 @@ import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
 const run = promisify(execFile);
-export const current = "1.6.1";
+export const current = "1.6.2";
 export const base = "https://github.com/UDPING/Realm/releases/";
 export const targets = {
   mac: "macOS-universal.dmg",
@@ -223,19 +223,50 @@ export async function replaceImage(path, file, asset) {
     await rm(stage, { force: true });
   }
 }
+// Restore a deferred update offline. Never trust a cached filename or a
+// previous successful download without rechecking its signature and bytes.
+export async function pending(cache, target, key = publicKey) {
+  requireValid(Object.hasOwn(targets, target));
+  const receipt = join(cache, target + ".json");
+  try {
+    const asset = authenticate(await readFile(receipt), target, key);
+    if (newer(asset.version, current) && await verified(join(cache, asset.name), asset))
+      return { state: "ready", version: asset.version };
+  } catch {
+    // A missing or unusable cache should not block the next online check.
+  }
+  return { state: "none" };
+}
+export async function saveReceipt(cache, target, envelope, key = publicKey) {
+  const next = authenticate(envelope, target, key);
+  const receipt = join(cache, target + ".json");
+  const previous = await readFile(receipt).then(data => authenticate(data, target, key)).catch(() => null);
+  if (previous) requireValid(!newer(previous.version, next.version));
+  const tmp = receipt + "." + randomUUID();
+  try {
+    await writeFile(tmp, envelope, { mode: 0o600, flag: "wx" });
+    await rename(tmp, receipt);
+  } finally {
+    await rm(tmp, { force: true });
+  }
+  if (previous && previous.name !== next.name) {
+    await rm(join(cache, previous.name), { force: true }).catch(() => {});
+  }
+}
 const emit = (message) => console.log(JSON.stringify(message));
 async function main() {
-  const [target, root, action] = process.argv.slice(2);
+  const [target, root, action, expectedVersion] = process.argv.slice(2);
   requireValid(
     Object.hasOwn(targets, target) &&
       root &&
-      ["check", "apply"].includes(action),
+      (["pending", "check", "apply"].includes(action) || (action === "restart" && target === "windows")),
   );
   const allowed = process.platform === "linux"
     ? (process.arch === "arm64" ? ["armimage", "armdeb"] : ["appimage", "deb"])
     : process.platform === "darwin" ? ["mac"] : process.platform === "win32" ? ["windows"] : [];
   requireValid(allowed.includes(target));
   const cache = join(root, "updates");
+  if (action === "pending") return emit(await pending(cache, target));
   await mkdir(cache, { recursive: true, mode: 0o700 });
   const receipt = join(cache, target + ".json");
   const envelope =
@@ -244,6 +275,9 @@ async function main() {
       : await readFile(receipt);
   const asset = authenticate(envelope, target);
   const { name, version } = asset;
+  // A second copy may share the download cache. Never install a different
+  // signed release from the one the user just approved.
+  if (action !== "check") requireValid(version === expectedVersion);
   const path = join(cache, name);
   // After a successful upgrade the previous receipt has the now-current version.
   // Discard only its authenticated package. Never remove a pending newer one.
@@ -267,9 +301,7 @@ async function main() {
         emit({ state: "downloading", percent: p }),
       );
     }
-    const tmp = receipt + "." + randomUUID();
-    await writeFile(tmp, envelope, { mode: 0o600, flag: "wx" });
-    await rename(tmp, receipt);
+    await saveReceipt(cache, target, envelope);
     return emit({ state: "ready", version });
   }
   requireValid(await verified(path, asset));
@@ -289,7 +321,9 @@ async function main() {
     ]);
     requireValid(stdout.trim() === version);
   } else if (target === "windows" && process.platform === "win32") {
-    const child = spawn(path, ["/S", "/UPDATE"], {
+    const args = ["/S", "/UPDATE"];
+    if (action === "restart") args.push("/RELAUNCH");
+    const child = spawn(path, args, {
       stdio: "ignore",
       detached: true,
       windowsHide: true,

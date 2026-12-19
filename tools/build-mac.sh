@@ -18,7 +18,8 @@ stage=$(mktemp -d "$root/dist/mac/build-XXXXXX")
 app="$stage/Realm.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
 cp macOS/Info.plist "$app/"
-DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" xcrun actool \
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+xcrun actool \
   macOS/Assets/Realm.icon --compile "$app/Resources" --platform macosx \
   --minimum-deployment-target 14.0 --app-icon Realm --output-partial-info-plist "$stage/icons.plist"
 test -s "$app/Resources/Assets.car" && test -s "$app/Resources/Realm.icns"
@@ -34,7 +35,9 @@ for arch in arm64 x86_64;do
 done
 lipo -create "$stage"/{arm64,x86_64} -output "$app/MacOS/ModelAccounts"
 for binary in "$app/MacOS/"*;do
-  lipo "$binary" -verify_arch arm64 x86_64
+  for arch in arm64 x86_64; do
+    lipo "$binary" -verify_arch "$arch"
+  done
   codesign --force --sign "${REALM_IDENTITY:--}" "$binary"
 done
 codesign --force --sign "${REALM_IDENTITY:--}" "$stage/Realm.app"

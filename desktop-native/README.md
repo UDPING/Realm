@@ -1,12 +1,12 @@
-# Realm 1.6.1 for Windows and Linux
+# Realm 1.6.2 for Windows and Linux
 
 Download the [desktop release](https://github.com/UDPING/Realm/releases/latest). The installer digests are published in `SHA256SUMS`. Operating systems may restrict unsigned builds.
 
 ## Install
 
-- **Windows** — Open `Realm-1.6.1-Windows-x64.exe` and follow the installer. Launch **Realm (Codex)** from Start. The optional desktop shortcut is on the last page. Windows 10 and 11 x64 are the installation targets. Windows 11 on Arm uses Windows x64 translation. 32-bit Windows and Windows 10 on Arm are excluded. An unsigned build may be blocked by local policy.
-- **Ubuntu and Debian** — Open `Realm-1.6.1-Linux-amd64.deb` with the system package installer. Approve the dependency installation and open Realm from Applications. For ARM64 choose `Realm-1.6.1-Linux-arm64.deb`. Use glibc 2.36+ on amd64 or 2.39+ on arm64. Prefer this package for desktop integration. Package installation needs an administrator and may need internet access.
-- **Other Linux desktops** — Save `Realm-1.6.1-Linux-amd64.AppImage` in a permanent location. In Properties → Permissions allow execution, then open it. This portable edition relies on a compatible Linux desktop, glibc 2.36+, graphics and display libraries and permission to mount AppImages. A restricted desktop may require the Debian package. On ARM64 use `Realm-1.6.1-Linux-arm64.AppImage` with glibc 2.39+.
+- **Windows** — Open `Realm-1.6.2-Windows-x64.exe` and follow the installer. Launch **Realm (Codex)** from Start. The optional desktop shortcut is on the last page. Windows 10 and 11 x64 are the installation targets. Windows 11 on Arm uses Windows x64 translation. 32-bit Windows and Windows 10 on Arm are excluded. An unsigned build may be blocked by local policy.
+- **Ubuntu and Debian** — Open `Realm-1.6.2-Linux-amd64.deb` with the system package installer. Approve the dependency installation and open Realm from Applications. For ARM64 choose `Realm-1.6.2-Linux-arm64.deb`. Use glibc 2.36+ on amd64 or 2.39+ on arm64. Prefer this package for desktop integration. Package installation needs an administrator and may need internet access.
+- **Other Linux desktops** — Save `Realm-1.6.2-Linux-amd64.AppImage` in a permanent location. In Properties → Permissions allow execution, then open it. This portable edition relies on a compatible Linux desktop, glibc 2.36+, graphics and display libraries and permission to mount AppImages. A restricted desktop may require the Debian package. On ARM64 use `Realm-1.6.2-Linux-arm64.AppImage` with glibc 2.39+.
 
 Qt, Python, Node.js and the account helper ship with Realm. No developer tools are required. The ChatGPT desktop app, a browser, a ChatGPT sign-in and internet access are necessary for online use. Desktop availability is separate from the ability to install Realm. Check the official [Windows](https://developers.openai.com/codex/windows/windows-app) and [Linux](https://developers.openai.com/codex/linux/linux-app) system requirements. The Linux companion is in preview. In particular, the Debian 12 test covers Realm itself.
 
@@ -16,7 +16,7 @@ Qt, Python, Node.js and the account helper ship with Realm. No developer tools a
 2. Click the Codex icon in the upper left. If ChatGPT is missing, choose **Install**. On Windows this requests the Microsoft Store package through WinGet or opens Store. On a Debian or Fedora desktop Realm downloads the official package and asks PackageKit or the system installer to install it. Approve the system prompts. If discovery fails, select the installed application with **Choose…** or the folder button in Settings.
 3. Sign in to ChatGPT. The first account belongs to the workspace. Launching a standard instance separately does not connect the switcher. If one is already running, finish your work and close it yourself before opening Codex through Realm. Realm does not terminate that instance.
 4. Use **+** to add a second sign-in. Choose **Copy link** to use another browser on this device. Keep the link private. Select a name in Mono or a row in Classic to switch the model account for the next request. Account balances remain separate. Wait for a running response to finish before switching. No managed model traffic is sent until you use the desktop companion.
-5. The gold arc shows the five-hour balance and lavender shows the weekly balance in Mono. Click the dial to toggle renewal times and countdowns. Expand an account to review banked resets, expiration and removal. A reset consumes a credit only after confirmation. If the outcome is uncertain, verify the balance before doing anything else.
+5. The gold arc shows the five-hour balance and lavender shows the weekly balance in Mono. When the service reports only a weekly limit, the dial uses one lavender ring and both layouts show a single balance. Click the dial to toggle renewal times and countdowns. Expand an account to review banked resets, expiration and removal. A reset consumes a credit only after confirmation. If the outcome is uncertain, verify the balance before doing anything else.
 
 | Action | Keyboard |
 | --- | --- |
@@ -32,7 +32,9 @@ Settings has a live layout preview, appearance, density and refresh intervals. R
 
 ### Updates, removal and recovery
 
-Close the managed ChatGPT session and Realm before updating. Closing Realm first hides its window while routing continues. Open Realm again to bring it back. Run the newer Windows installer or open the newer Debian package. Replace the old AppImage for portable updates. Automatic updates are enabled by default. The version button in Settings checks manually. Windows hands off to Setup on exit. Linux uses PackageKit for installed packages or replaces a writable AppImage.
+Realm downloads and verifies updates automatically by default. Use the version button in Settings for a manual check. Choose **Restart to Update** to install, or **Later** to keep working. Select the download icon to review the update again. A verified download can be reopened offline. Windows runs Setup and reopens Realm. Linux uses PackageKit for installed packages or replaces a writable AppImage. PackageKit may request permission and network access.
+
+Finish your work and close the managed desktop before restarting Realm. Closing Realm first hides its window while routing continues. Open Realm again to bring it back. To install manually, close Realm, then run the new Windows installer, open the Debian package or replace the old AppImage.
 
 Use Installed apps → Realm (Codex) on Windows, the desktop package manager for the Debian package, or delete the AppImage. Removal retains preferences and saved sign-ins. Removing a row also retains its local profile. After closing Realm and the managed desktop, deleting Realm's data directory permanently removes these local profiles. Leave your workspace directory alone.
 
@@ -88,7 +90,7 @@ xvfb-run -a bash tests/linux-package.sh "$work/package-check" /opt/realm-desktop
 
 For a separate sign-in smoke test, run `"$work/linux/node" tests/sign-in-smoke.mjs "$work/linux"` or use the equivalent staged Windows paths with `node.exe`. The test starts the real bundled CLI in a temporary profile. It checks the sign-in URL, cancels before opening a browser and verifies cleanup. It never submits credentials or prints the sign-in link.
 
-On Windows copy the GUI and startup tests next to the staged payload and run with its python.exe. For service tests build the native fixture using Go with `GOOS=windows GOARCH=amd64 go build -o tests/fixture-windows.exe tests/fixture-windows.go`. Set REALM_STAGE to the Windows staging directory and run its node.exe with `--test tests/service.test.mjs`. Run tests/windows-installer.ps1 only in an isolated interactive test account, providing -Installer and -Sha256. The script installs, replaces and uninstalls the test app.
+On Windows copy the GUI and startup tests next to the staged payload and run with its python.exe. For service tests build the native fixture using Go with `GOOS=windows GOARCH=amd64 go build -o tests/fixture-windows.exe tests/fixture-windows.go`. Set REALM_STAGE to the Windows staging directory and run its node.exe with `--test tests/service.test.mjs`. Run tests/windows-installer.ps1 only in an isolated interactive test account, providing -Installer and -Sha256. The script installs, replaces and uninstalls the test app. Add `-PriorInstaller` and `-PriorSha256` for an upgrade, or `-CheckSignIn` to exercise the bundled sign-in flow through cancellation.
 
 For visual review, collect GUI test captures under `QA/Windows` and `QA/Linux`. With Pillow installed, run `python tests/compare.py /path/to/QA`. This checks capture aspect ratios and renders Mono, Classic and Settings alongside the reference at the same logical width. It does not evaluate animation quality or prove pixel identity.
 

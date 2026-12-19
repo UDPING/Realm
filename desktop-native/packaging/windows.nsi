@@ -6,14 +6,14 @@ CRCCheck force
 SetCompressor zlib
 Name "Realm"
 Caption "Realm Setup"
-OutFile "Realm-1.6.1-Windows-x64.exe"
+OutFile "Realm-1.6.2-Windows-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Realm Native"
-BrandingText "Realm  1.6.1"
-VIProductVersion "1.6.1.0"
+BrandingText "Realm  1.6.2"
+VIProductVersion "1.6.2.0"
 VIAddVersionKey "ProductName" "Realm"
 VIAddVersionKey "FileDescription" "Realm for Windows"
-VIAddVersionKey "FileVersion" "1.6.1"
-VIAddVersionKey "ProductVersion" "1.6.1"
+VIAddVersionKey "FileVersion" "1.6.2"
+VIAddVersionKey "ProductVersion" "1.6.2"
 VIAddVersionKey "LegalCopyright" "Realm"
 !include MUI2.nsh
 !include WinVer.nsh
@@ -53,9 +53,15 @@ Var previous
 Var staging
 Var upgrade
 Var lock
+Var relaunch
 
 !macro StopSetup code message
-    MessageBox MB_ICONSTOP|MB_OK "${message}" /SD IDOK
+    ${If} $relaunch == 1
+        ; An explicit restart closes the old window. Keep failures visible.
+        MessageBox MB_ICONSTOP|MB_OK "${message}"
+    ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "${message}" /SD IDOK
+    ${EndIf}
     SetErrorLevel ${code}
     Abort
 !macroend
@@ -64,7 +70,11 @@ Var lock
     System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\Realm.Native.Codex.Running") p.r1'
     ${If} $1 != 0
         System::Call 'kernel32::CloseHandle(p r1)'
-        MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close Realm, then choose Retry." /SD IDCANCEL IDRETRY check_app
+        ${If} $relaunch == 1
+            MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close Realm, then choose Retry." IDRETRY check_app
+        ${Else}
+            MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close Realm, then choose Retry." /SD IDCANCEL IDRETRY check_app
+        ${EndIf}
         SetErrorLevel 32
         Abort
     ${EndIf}
@@ -87,6 +97,11 @@ Function .onInit
     ClearErrors
     ${GetOptions} $R0 "/UPDATE" $R1
     ${IfNot} ${Errors}
+        ClearErrors
+        ${GetOptions} $R0 "/RELAUNCH" $R1
+        ${IfNot} ${Errors}
+            StrCpy $relaunch 1
+        ${EndIf}
         StrCpy $R2 120
         wait_for_exit:
         System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\Realm.Native.Codex.Running") p.r1'
@@ -96,8 +111,7 @@ Function .onInit
             IntOp $R2 $R2 - 1
             IntCmp $R2 0 busy_exit wait_for_exit wait_for_exit
             busy_exit:
-                SetErrorLevel 32
-                Abort
+                !insertmacro StopSetup 32 "Realm is still running. Finish your work and retry the update."
         ${EndIf}
         Sleep 500
     ${EndIf}
@@ -121,7 +135,7 @@ Function .onInit
         StrCpy $INSTDIR $0
         StrCpy $upgrade 1
         ReadRegStr $0 HKCU "${ARP}" "DisplayVersion"
-        ${VersionCompare} "$0" "1.6.1" $1
+        ${VersionCompare} "$0" "1.6.2" $1
         ${If} $1 == 1
             !insertmacro StopSetup 1638 "A newer version of Realm is already installed."
         ${EndIf}
@@ -176,7 +190,7 @@ Section "Realm"
     SetOutPath "$INSTDIR\Current"
     CreateShortCut "$SMPROGRAMS\${SHORTCUT}" "$INSTDIR\Current\Realm.exe"
     WriteRegStr HKCU "${ARP}" "DisplayName" "Realm (Codex)"
-    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.6.1"
+    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.6.2"
     WriteRegStr HKCU "${ARP}" "Publisher" "Realm"
     WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Current\Realm.exe"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
@@ -211,6 +225,14 @@ Section "Realm"
         ; The finish page can start Realm before NSIS exits.
         StrCpy $1 $lock
         System::Call 'kernel32::CloseHandle(p r1)'
+        ${If} $relaunch == 1
+            SetOutPath "$INSTDIR\Current"
+            ClearErrors
+            Exec '"$INSTDIR\Current\Realm.exe"'
+            ${If} ${Errors}
+                MessageBox MB_ICONINFORMATION|MB_OK "Realm was updated. Reopen it from Start."
+            ${EndIf}
+        ${EndIf}
 SectionEnd
 
 Function un.onInit

@@ -78,6 +78,7 @@
 .cam-usage-title { display: flex; grid-column: 1 / -1; justify-content: space-between; align-items: center; gap: 6px; font-weight: 540; font-size: 12px; }
 .cam-usage-title small { font-size: 10px; }
 .cam-quota { display: flex; align-items: center; min-width: 0; gap: 7px; }
+.cam-usage-title + .cam-quota:last-child { grid-column: 1 / -1; justify-content: center; }
 .cam-quota + .cam-quota { padding-left: 8px; border-left: 1px solid var(--cam-rule); }
 .cam-quota > div { min-width: 0; }
 .cam-quota strong, .cam-quota small { display: block; }

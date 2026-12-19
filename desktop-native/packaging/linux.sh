@@ -17,7 +17,7 @@ cache=$(realpath "$2")
 mkdir -p "$3"
 dest=$(realpath "$3")
 scripts=$(dirname "$(realpath "$0")")
-version=1.6.1
+version=1.6.2
 stem=Realm-$version-Linux-$arch
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

@@ -19,21 +19,30 @@ struct LiteSettings: View {
                 Text("Settings").font(.system(size: 18, weight: .semibold)).tracking(-0.4)
                 Spacer()
                 Button {
-                    Task { await controller.updates.check(controller) }
+                    if controller.updates.showsIcon && controller.updates.phase != .failed {
+                        controller.updates.toggleDetails()
+                    } else {
+                        Task { await controller.updates.check() }
+                    }
                 } label: {
                     HStack(spacing: 5) {
                         if controller.updates.working {
                             ProgressView().controlSize(.mini)
                         } else {
-                            Image(systemName: controller.updates.installed ? "checkmark.circle" : "arrow.triangle.2.circlepath")
+                            Image(systemName: controller.updates.showsIcon ? "arrow.down.circle.fill" : "arrow.down.circle")
                         }
                         Text(controller.updates.label).lineLimit(1)
                     }.font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                }.buttonStyle(LiteButtonStyle()).disabled(controller.updates.working || controller.updates.installed)
-                    .help(controller.updates.ready ? "Install update" : "Check for updates")
+                }.buttonStyle(LiteButtonStyle()).disabled(controller.updates.working)
+                    .help(controller.updates.showsIcon ? "Update details" : "Check for updates")
                 Toggle("Automatic updates", isOn: Binding(get: { controller.updates.enabled }, set: { controller.updates.enabled = $0 }))
-                    .toggleStyle(.switch).controlSize(.mini).labelsHidden().help("Automatically check and install updates")
+                    .toggleStyle(.switch).controlSize(.mini).labelsHidden().help("Automatically check for and download updates")
                     .disabled(controller.updates.working)
+            }
+            if controller.updates.expanded && controller.updates.showsIcon {
+                UpdateNotice(updates: controller.updates, blocker: controller.updateBlocker) {
+                    Task { await controller.updates.restart(controller) }
+                }
             }
             LayoutPicker(selection: $layout, compact: true)
                 .frame(maxWidth: .infinity)

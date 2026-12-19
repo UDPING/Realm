@@ -45,6 +45,7 @@ struct AccountsView: View {
         .frame(minWidth: 440, idealWidth: 480, maxWidth: 760)
         .background(LitePalette.window(colorScheme))
         .animation(reducedMotion ? nil : .easeInOut(duration: 0.18), value: showingSettings)
+        .disabled(controller.updates.phase == .installing)
         .background(WindowVisibility(visible: $visible))
         .onAppear {
             if ![30, 60, 300].contains(refreshSeconds) { refreshSeconds = 60 }
@@ -69,6 +70,11 @@ struct AccountsView: View {
     private func accountsContent(rows: [AccountRegistry.Account]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.bottom, mono ? 12 : 14)
+            if controller.updates.expanded && controller.updates.showsIcon {
+                UpdateNotice(updates: controller.updates, blocker: controller.updateBlocker) {
+                    Task { await controller.updates.restart(controller) }
+                }.padding(.bottom, 12).transition(.opacity)
+            }
             if rows.isEmpty {
                 VStack(spacing: 7) {
                     Image(systemName: search.isEmpty ? "person.crop.circle.badge.plus" : "magnifyingglass")
@@ -137,6 +143,7 @@ struct AccountsView: View {
         .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 14)
         .frame(minWidth: 440, idealWidth: 480, maxWidth: 760)
         .background(LitePalette.window(colorScheme))
+        .animation(reducedMotion ? nil : .easeInOut(duration: 0.18), value: controller.updates.expanded)
         .animation(reducedMotion ? nil : .easeInOut(duration: 0.18), value: folded)
         .animation(reducedMotion ? nil : .smooth(duration: 0.24), value: controller.selectedID)
         .animation(reducedMotion ? nil : .smooth(duration: 0.24), value: controller.accounts.map(\.id))
@@ -160,12 +167,19 @@ struct AccountsView: View {
             total + (expanded.contains(account.id) ? AccountRow.detailHeight(controller.usage[account.id]) : 0)
         }
         let height = min(325, CGFloat(rows.count) * rowHeight + extra)
+        let singleLimits = rows.map { LimitArc.single(in: controller.usage[$0.id]?.limits ?? []) }
         return VStack(spacing: 4) {
             HStack(spacing: 10) {
                 Text(showsSearch ? "Accounts" : "Other accounts")
                 Spacer()
-                Text("5h").frame(width: 44, alignment: .trailing)
-                Text("Week").frame(width: 44, alignment: .trailing)
+                if !singleLimits.allSatisfy({ $0 == .weekly }) {
+                    Text("5h").frame(width: 44, alignment: .trailing)
+                }
+                if !singleLimits.allSatisfy({ $0 == .hourly }) {
+                    Text("Week").frame(width: 44, alignment: .trailing)
+                } else {
+                    Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
+                }
             }.padding(.leading, 10).padding(.trailing, 39).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             ScrollViewReader { reader in
                 ScrollView {
@@ -217,6 +231,7 @@ struct AccountsView: View {
                 .accessibilityValue("\(controller.accounts.count) accounts")
                 .keyboardShortcut("l", modifiers: .command)
                 Spacer()
+                if controller.updates.showsIcon { UpdateIcon(updates: controller.updates) }
                 Button(action: revealSearch) {
                     Label("Find accounts", systemImage: "magnifyingglass").labelStyle(.iconOnly)
                 }

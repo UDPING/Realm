@@ -12,12 +12,32 @@ from PySide6.QtCore import QCoreApplication, QEvent, QProcess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from integration import companion_format, focus
+from updater import restart_linux
 
 
 class DesktopIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def test_restart_appimage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp) / "Realm Test.AppImage"
+            marker = Path(tmp) / "restarted"
+            program.write_text(
+                '#!/bin/sh\n'
+                '[ -z "$APPIMAGE$APPDIR$_PYI_SAMPLE" ] || exit 1\n'
+                'printf %s "$PYINSTALLER_RESET_ENVIRONMENT" > restarted\n'
+            )
+            program.chmod(0o700)
+            with patch.dict(os.environ, {
+                "APPIMAGE": str(program), "APPDIR": tmp, "_PYI_SAMPLE": "stale",
+            }, clear=True):
+                self.assertTrue(restart_linux("armimage"))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not (marker.exists() and marker.stat().st_size):
+                time.sleep(.01)
+            self.assertEqual(marker.read_text(), "1")
 
     def await_focus(self, expect_failure=False):
         start = time.monotonic()

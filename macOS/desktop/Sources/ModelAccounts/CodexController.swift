@@ -425,7 +425,13 @@ final class CodexController {
     private(set) var accounts: [AccountRegistry.Account] = []
     private(set) var selectedID = "first"
     private(set) var error: String?
-    var isBusy: Bool { connection == .starting || connection == .switchingOff }
+    var isBusy: Bool { connection == .starting || connection == .switchingOff || updates.phase == .installing }
+
+    var updateBlocker: String? {
+        if connection == .connected { return "Available when your Codex session ends." }
+        if isBusy || accountAction != nil || !refreshingIDs.isEmpty { return "Finishing account activity…" }
+        return nil
+    }
 
     @ObservationIgnored private var registryData: Data?
 
@@ -484,7 +490,7 @@ final class CodexController {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = false
         config.activates = true
-        NSWorkspace.shared.openApplication(at: bundle, configuration: config) { _, failure in
+        NSWorkspace.shared.openApplication(at: bundle, configuration: config) { [weak self] _, failure in
             guard failure != nil else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.applications.first?.activate() != true else { return }

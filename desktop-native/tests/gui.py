@@ -1,6 +1,6 @@
 """Exercise identical native widgets on both platforms. Only disposable data."""
 
-import os, tempfile, sys, time, traceback
+import json, os, tempfile, sys, time, traceback
 from pathlib import Path
 from copy import deepcopy
 from unittest.mock import patch
@@ -12,7 +12,7 @@ os.environ["QT_REDUCE_MOTION"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from realm import *
 from screens import SAMPLES
-from widgets import Button
+from widgets import Button, Gauge
 from PySide6.QtWidgets import QPushButton, QLabel
 
 out = Path(sys.argv[1])
@@ -71,6 +71,130 @@ def capture(name):
     print(name, ui.size(), flush=True)
 
 
+def visible_labels():
+    return [label for label in ui.findChildren(QLabel) if label.isVisible()]
+
+
+def reading(name):
+    return next(label for label in visible_labels() if label.accessibleName() == name)
+
+
+def check_single_limits(rows):
+    # Only the reported windows determine the shape, even on the same Pro account.
+    row = rows[2]
+    ui.state.update(selected=row["id"])
+    for layout, gap, width in (("Mono", 24, 114), ("Classic", 18, 104)):
+        ui.draft = layout
+        ui.draw()
+        capture("Weekly" + layout)
+        ring = next(b for b in buttons() if isinstance(b, Gauge) and b.width() > 50)
+        assert ring.amounts == {1: 32} and "5-hour" not in ring.accessibleName()
+        number = reading("Weekly remaining, 32%")
+        assert number.width() == width and number.x() - ring.x() - ring.width() + 3 == gap
+        assert ring.x() + 3 + number.x() + width == ui.width()
+        assert not any(l.text() == "5-hour" for l in visible_labels())
+        ring.click()
+        pump()
+        assert len(ui.timers) == 1 and ui.timers[0][1] == row["limits"][0]["resetsAt"]
+        ui.toggle_count()
+
+    ui.state.update(selected="first")
+    ui.expanded.clear()
+    ui.draw()
+    capture("WeeklyMixed")
+    assert reading("Weekly remaining, 32%").x() == reading("Weekly remaining, 85%").x()
+    assert not any(l.text() == "—" for l in visible_labels())
+    ui.state.update(accounts=[rows[0], row])
+    ui.draw()
+    pump()
+    assert "5h" not in [l.text() for l in visible_labels()]
+    assert "Week" in [l.text() for l in visible_labels()]
+    ui.state.update(accounts=[dict(row, plan="Plus", limits=[dict(label="5-hour", remaining=0)])],
+                    selected=row["id"])
+    ui.draw()
+    pump()
+    assert reading("5-hour remaining, 0%")
+    assert not any(l.text() == "Weekly" for l in visible_labels())
+    assert next(b for b in buttons() if isinstance(b, Gauge)).amounts == {0: 0}
+    ui.state.update(accounts=rows, selected="first")
+    ui.draft = "Mono"
+    ui.expanded.add(row["id"])
+
+
+def check_updates():
+    # Exercise the actual asynchronous Qt process reader with disposable output.
+    # This helper never downloads, installs, or launches a real application.
+    replies = []
+    actions = []
+
+    def helper(action):
+        actions.append(action)
+        data = "\n".join(json.dumps(msg) for msg in replies)
+        p = QProcess(ui)
+        p.setProgram(sys.executable)
+        p.setArguments(["-IB", "-c", f"print({data!r})"])
+        return p
+
+    def finish():
+        deadline = time.monotonic() + 15
+        while ui.update_job and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.01)
+        assert ui.update_job is None
+        pump()
+
+    with patch.object(ui, "update_process", side_effect=helper):
+        assert ui.update_control is None
+        ui.update_percent = 20
+        ui.update_display("downloading", "Downloading 20%")
+        control = ui.update_control
+        ui.update_percent = 45
+        ui.update_display("downloading", "Downloading 45%")
+        assert ui.update_control is control and control.toolTip() == "Downloading 45%"
+        capture("Downloading")
+        click("Downloading 45%")
+        assert ui.show_update and ui.update_title.text() == "Downloading 45%"
+        click("Hide")
+        assert not ui.show_update
+        ui.update_display("idle", "Idle")
+        ready = dict(state="ready", version="2.1.0")
+        replies.extend([dict(state="downloading", percent=85), ready])
+        ui.auto_update()
+        ui.auto_update()
+        finish()
+        assert actions == ["check"] and ui.show_update
+        assert not next(b for b in buttons() if b.text() == "Restart to Update").isEnabled()
+        ui.restart_to_update()
+        assert actions == ["check"]
+        capture("UpdateConnected")
+        click("Later")
+        assert not ui.show_update and ui.update_on_exit()
+        ui.auto_update()
+        assert actions == ["check"]
+        ui.state["connection"] = "closed"
+        ui.update_display("idle", "Idle")
+        replies[:] = [ready]
+        ui.restore_update()
+        finish()
+        assert actions[-1] == "pending" and not ui.show_update
+        capture("UpdateDeferred")
+        click("Review update")
+        capture("UpdateReady")
+        replies[:] = [dict(state="failed")]
+        click("Restart to Update")
+        finish()
+        assert actions[-1] in ("restart", "apply") and ui.isEnabled()
+        assert ui.update_state == "failed" and ui.show_update
+        capture("UpdateFailed")
+        replies[:] = [dict(state="current")]
+        click("Retry")
+        finish()
+        assert ui.update_control is None
+        assert actions[-1] == "check"
+        ui.state["connection"] = "connected"
+        ui.prefs.remove("deferredUpdate")
+
+
 def run():
     global ui
     (root / "activate").touch()
@@ -107,6 +231,7 @@ def run():
     ui.resize(440, ui.height())
     ui.draw()
     capture("Mono")
+    check_updates()
     assert ui.poll_timer.isActive() and not ui.preview_timer.isActive()
     ui.hide()
     assert not any(t.isActive() for t in (ui.poll_timer, ui.preview_timer, ui.clock_timer))
@@ -120,18 +245,18 @@ def run():
     click("Details for morgan@example.com")
     capture("Expanded")
     assert ui.t.bg == "#111111"
+    assert reading("5-hour remaining, 93%").x() < reading("Weekly remaining, 32%").x()
 
-    # Incomplete server responses must not move weekly readings to the 5-hour column.
     row = rows[2]
     original = deepcopy(row)
-    row.update(limits=row["limits"][1:], stale=True)
+    row.update(limits=row["limits"][1:])
+    check_single_limits(rows)
+    row.update(stale=True)
     ui.draw()
     capture("Partial")
-    labels = {l.accessibleName(): l for l in ui.findChildren(QLabel) if l.isVisible()}
-    hourly = labels["5-hour remaining, unavailable"]
-    weekly = labels["Weekly remaining, 32%"]
-    assert hourly.x() < weekly.x()
-    assert hourly.text() == "—" and weekly.text() == "32%"
+    assert not any("unavailable" in l.accessibleName() for l in visible_labels())
+    assert reading("Weekly remaining, 32%").text() == "32%"
+    assert next(l for l in visible_labels() if l.text() == "Resets Thu 14:25").width() > 300
     assert not next(b for b in buttons() if b.text() == "Use reset…").isEnabled()
     row.update(email="different@example.com", stale=False)
     ui.draw()

@@ -16,8 +16,13 @@ struct UsageGauge: View {
     var body: some View {
         ZStack {
             Circle().fill(tint.opacity(0.08)).padding(size * 0.11)
-            arc(.hourly, window: hourly, opacity: 1)
-            arc(.weekly, window: weekly, opacity: mono ? 1 : 0.66)
+            if let single = LimitArc.single(in: windows) {
+                arc(single, window: windows.first, opacity: 1, full: true)
+                    .rotationEffect(.degrees(-90))
+            } else {
+                arc(.hourly, window: hourly, opacity: 1)
+                arc(.weekly, window: weekly, opacity: mono ? 1 : 0.66)
+            }
             if size > 52 {
                 ForEach(0..<60, id: \.self) { tick in
                     Capsule().fill(tint.opacity(tick % 5 == 0 ? 0.4 : 0.17))
@@ -29,7 +34,11 @@ struct UsageGauge: View {
                 .font(.system(size: size * 0.36, weight: .semibold, design: .rounded))
                 .foregroundStyle(tint)
         }.frame(width: size, height: size).contentShape(Circle())
-        .accessibilityLabel("\(name), limits. 5-hour: \(hourly.map { "\($0.remaining)% remaining" } ?? "unavailable"), weekly: \(weekly.map { "\($0.remaining)% remaining" } ?? "unavailable")")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(windows.isEmpty ? "Limits unavailable" : windows.map {
+            "\($0.label), \($0.remaining)% remaining"
+        }.joined(separator: ", "))
         .animation(reducedMotion ? nil : .easeOut(duration: 0.3), value: hourly?.remaining)
         .animation(reducedMotion ? nil : .easeOut(duration: 0.3), value: weekly?.remaining)
     }
@@ -41,16 +50,17 @@ struct UsageGauge: View {
         return half.tint(in: scheme)
     }
 
-    private func arc(_ half: LimitArc, window: CodexController.Usage.Window?, opacity: Double) -> some View {
+    private func arc(_ half: LimitArc, window: CodexController.Usage.Window?, opacity: Double, full: Bool = false) -> some View {
         let stroke = StrokeStyle(lineWidth: size * 0.062, lineCap: .round)
-        let track = half.range(remaining: 100)
+        let track = half.range(remaining: 100, full: full)
         return ZStack {
             Circle().trim(from: track.lowerBound, to: track.upperBound)
                 .stroke(.primary.opacity(0.1), style: stroke)
             if let amount = window?.remaining, amount > 0 {
-                let fill = half.range(remaining: amount)
+                let fill = half.range(remaining: amount, full: full)
+                let color = full ? half.tint(in: scheme) : arcColor(half, remaining: amount)
                 Circle().trim(from: fill.lowerBound, to: fill.upperBound)
-                    .stroke(arcColor(half, remaining: amount).opacity(stale ? opacity * 0.5 : opacity), style: stroke)
+                    .stroke(color.opacity(stale ? opacity * 0.5 : opacity), style: stroke)
             }
         }
     }
@@ -58,8 +68,15 @@ struct UsageGauge: View {
 }
 
 // SwiftUI circles begin at the right edge and trace clockwise. Keep both left endpoints fixed.
-enum LimitArc {
-    case hourly, weekly
+enum LimitArc: String {
+    case hourly = "5-hour"
+    case weekly = "Weekly"
+
+    // The same plan can have different windows. An empty response is unknown.
+    static func single(in windows: [CodexController.Usage.Window]) -> LimitArc? {
+        guard windows.count == 1 else { return nil }
+        return LimitArc(rawValue: windows[0].label)
+    }
 
     func tint(in scheme: ColorScheme) -> Color {
         switch self {
@@ -72,8 +89,10 @@ enum LimitArc {
         }
     }
 
-    func range(remaining: Int) -> ClosedRange<CGFloat> {
-        let length = 0.46 * CGFloat(min(100, max(0, remaining))) / 100
+    func range(remaining: Int, full: Bool = false) -> ClosedRange<CGFloat> {
+        let fraction = CGFloat(min(100, max(0, remaining))) / 100
+        if full { return 0...fraction }
+        let length = 0.46 * fraction
         switch self {
         case .hourly: return 0.52...(0.52 + length)
         case .weekly: return (0.48 - length)...0.48
