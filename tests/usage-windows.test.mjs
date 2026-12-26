@@ -24,3 +24,19 @@ test('usage follows window durations regardless of Pro plan or slot', async () =
     assert.deepEqual(usage.limits.map(w => w.resetsAt), [primary, secondary].filter(Boolean).map(w => w.resetsAt));
   }
 });
+
+test('metadata and limits overlap, malformed dates and reset balances are unavailable', async () => {
+  let metadata;
+  const server = {async request(method) {
+    if (method === 'account/read') return {account:{type:'chatgpt',email:'sample@example.test'}};
+    if (method === 'accountSession/list') return new Promise(resolve => {metadata=resolve});
+    assert.equal(typeof metadata,'function');
+    metadata({sessions:[]});
+    return {rateLimits:{primary:{windowDurationMins:300, usedPercent:0, resetsAt:1e24}},
+      rateLimitResetCredits:{availableCount:'3',credits:[null]}};
+  }};
+  const result=await inspect(server,'limits');
+  assert.equal(result.limits[0].reset,'');
+  assert.equal(result.banked,null);
+  assert.equal(result.canRedeem,false);
+});

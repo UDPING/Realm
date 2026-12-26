@@ -22,7 +22,7 @@ import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
 const run = promisify(execFile);
-export const current = "1.6.2";
+export const current = "1.6.3";
 export const base = "https://github.com/UDPING/Realm/releases/";
 export const targets = {
   mac: "macOS-universal.dmg",

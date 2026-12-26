@@ -194,3 +194,19 @@ struct AccountHeadingTests {
         #expect(workspace.title(alias: "") == "Workspace")
     }
 }
+
+@Suite struct RefreshDeadlineTests {
+    @Test func expireOncePerBoundary() {
+        let usage = CodexController.Usage(limits: [.init(remaining: 5, label: "Weekly", reset: "", resetsAt: 110)],
+            signedIn: true, email: nil, banked: 1, creditID: nil, expiresAt: 130, canRedeem: false)
+        func valid(_ start: Double, _ now: Double) -> Bool {
+            usage.fresh(since: Date(timeIntervalSince1970: start), at: Date(timeIntervalSince1970: now), interval: 300)
+        }
+        #expect(valid(100,109))
+        #expect(!valid(100,110))
+        #expect(valid(110,111))
+        #expect(!valid(111,130))
+        #expect(!valid(120,100))
+        #expect(!valid(130,430))
+    }
+}

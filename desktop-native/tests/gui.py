@@ -324,6 +324,8 @@ def run():
     assert ui.sent == before
     click("Collapse")
     click("Find accounts (Ctrl+F)")
+    ui.filter(rows[0]["displayName"].upper())
+    assert not any(label.text() == "No matching accounts" for label in ui.area.widget().findChildren(QLabel))
     ui.filter("a missing account")
     capture("Search")
     click("Clear search")
@@ -356,6 +358,10 @@ def run():
     QTimer.singleShot(10, save)
     click("Edit account name in Realm")
     assert ui.prefs.value(ui.alias_key(rows[0])) == "Local"
+    ui.search()
+    ui.filter("local")
+    assert not any(label.text() == "No matching accounts" for label in ui.area.widget().findChildren(QLabel))
+    ui.back()
     ui.state.update(busy="add")
     ui.draw()
     capture("SignIn")

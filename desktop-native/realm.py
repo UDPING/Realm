@@ -108,7 +108,9 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         self.process.setProcessEnvironment(environment())
         self.process.readyReadStandardOutput.connect(self.receive)
         self.process.setStandardErrorFile(QProcess.nullDevice())
-        self.process.errorOccurred.connect(self.stopped)
+        self.process.errorOccurred.connect(
+            lambda error: self.stopped() if error == QProcess.FailedToStart else None
+        )
         self.process.finished.connect(self.stopped)
         self.init_updates()
         self.start()
@@ -134,11 +136,17 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         return self.state["selected"]
 
     def reveal(self):
-        self.showNormal()
+        # A second launch should preserve a maximized or snapped layout.
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
         self.raise_()
         self.activateWindow()
 
     def start(self):
+        if self.process.state() != QProcess.NotRunning:
+            return
+        self.state.update(busy="starting", error="")
         self.local_error = ""
         self.process.start(str(NODE), [str(BIN / "service.mjs"), str(ROOT)])
 
@@ -147,6 +155,8 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
             return
         self.clear_login_link()
         self.state.update(busy="offline", connection="closed")
+        for row in self.rows:
+            row.update(stale=True, loading=False)
         if not self.local_error:
             self.local_error = "Account service stopped. Try restarting it."
         self.draw()
@@ -161,6 +171,9 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
         if self.process.state() == QProcess.Running:
             if action != "poll":
                 self.local_error = ""
+            if action == "open" and self.state["connection"] == "closed":
+                self.state["busy"] = "open"
+                self.draw()
             self.process.write(
                 (json.dumps(dict(action=action, **fields)) + "\n").encode()
             )
@@ -221,6 +234,10 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
             poll = (self.busy and not msg["busy"]) or self.state["connection"] != msg[
                 "connection"
             ]
+            ids = {a["id"] for a in msg["accounts"]}
+            self.expanded.intersection_update(ids)
+            for key in self.values.keys() - ids - {"main"}:
+                del self.values[key]
             if changed or len(self.rows) != len(msg["accounts"]):
                 duration = 240
             elif self.busy != msg["busy"]:
@@ -246,10 +263,17 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
                 and not self.closing
                 and self.testAttribute(Qt.WA_WState_ExplicitShowHide)
             ):
-                QTimer.singleShot(1, self.close)
-            redraw = redraw or self.page == "accounts" or self.page == "settings"
+                QTimer.singleShot(1, self.close_if_hidden)
+            redraw = redraw or self.page != "welcome" or bool(msg.get("error"))
         if redraw:
             self.draw(duration)
+
+    def close_if_hidden(self):
+        if not self.isVisible() and self.state["connection"] == "closed" and not self.busy:
+            if self.state.get("error"):
+                self.reveal()
+            else:
+                self.close()
 
     def ticker(self, ms, fn):
         timer = QTimer(self)
@@ -551,7 +575,9 @@ class Realm(QMainWindow, Screens, Dialogs, Integration, Updates):
             QTimer.singleShot(0, self.draw)
 
     def closeEvent(self, event):
-        if self.state["connection"] == "connected" and not self.closing:
+        # A launch may still be resolving the companion. Never detach its
+        # gateway while the child is starting.
+        if (self.state["connection"] == "connected" or self.busy == "open") and not self.closing:
             self.hide()
             event.ignore()
             return

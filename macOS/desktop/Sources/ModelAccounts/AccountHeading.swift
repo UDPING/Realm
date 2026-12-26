@@ -1,6 +1,7 @@
 import SwiftUI
 
 extension AccountRegistry.Account {
+    var aliasKey: String { "localAccountName." + id + "." + name }
     var email: String? { name.contains("@") ? name : nil }
 
     func liveName(_ profile: CodexController.Usage?) -> String? {
@@ -68,7 +69,7 @@ struct AccountNameStore<Content: View>: View {
     let content: (Binding<String>) -> Content
 
     init(account: AccountRegistry.Account, @ViewBuilder content: @escaping (Binding<String>) -> Content) {
-        _alias = AppStorage(wrappedValue: "", "localAccountName." + account.id + "." + account.name)
+        _alias = AppStorage(wrappedValue: "", account.aliasKey)
         self.content = content
     }
 

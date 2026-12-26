@@ -1,32 +1,33 @@
-# Realm 1.6.2 release checks
+# Realm 1.6.3 release checks
 
-The [test guide](TESTING.md) covers reproduction. This matrix distinguishes installed builds from isolated tests and records what remains unverified.
+These checks used temporary profiles. The [test guide](TESTING.md) covers reproduction. The previous release was 1.6.2.
 
 | Environment | Verified |
 | --- | --- |
-| macOS on Apple silicon | 18 Swift tests and 17 Node tests. Universal executable slices, code signatures, DMG verification, rejection of a truncated download, and an isolated 1.6.1 → 1.6.2 upgrade with the signed release manifest. A separate launch harness checked the busy guard and reopening a new process. |
-| Windows 11 Arm in Parallels, x64 translation | Fresh install, 1.6.1 upgrade, Start shortcut, second launch, setup lock, automatic update discovery, 18 service and updater tests, two activation tests, GUI, startup, uninstall and retained settings. A signed test update in an isolated copy exercised deferral, offline restore, restart and reopening. |
-| Fedora ARM64 in Parallels, Hyprland | Final AppImage through FUSE, native Wayland window, foreground activation, desktop entry, four icon sizes, GTK icon lookup and clean SIGINT and SIGTERM exits. |
-| Ubuntu 24.04 ARM64 in Parallels, Xvfb | Debian package, FUSE AppImage and extracted launch. A signed test update exercised deferral, offline restore, replacement, restart and settings preservation. |
-| Debian 12 AMD64 user space under QEMU inside the Ubuntu VM, Xvfb | Debian package and extracted AppImage launcher. Native x64 hardware and direct AMD64 AppImage mounting were outside this run. |
+| macOS on Apple silicon | 19 Swift tests and 34 Node tests. Universal app validation, DMG checksum, rejection of a truncated package and isolated 1.6.2 → 1.6.3 upgrade using the signed manifest. |
+| Windows 11 Arm in Parallels, x64 translation | Fresh install and upgrade, Start shortcut, setup lock, second launch, auto-update discovery, 21 service and updater checks, two activation tests, GUI and startup, 134 installed files, uninstall and retained preferences. A signed test update exercised deferral, offline restore and restart. |
+| Ubuntu 24.04 ARM64 in Parallels | Debian package, FUSE AppImage and extracted launch. A signed test update exercised deferral, offline restore, replacement, restart and retained settings. |
+| Debian 12 AMD64 user space under QEMU in the Ubuntu VM | Debian package and extracted AppImage. Direct AMD64 FUSE mounting and native x64 hardware were outside this run. |
 
-Both Linux architectures passed 12 service and download checks, five integration tests, three binary compatibility tests, startup and GUI checks, a 1.6.1 Debian upgrade, removal and synthetic data preservation. The Debian and AppImage application trees matched on each architecture. The glibc check covered 173 AMD64 binaries at a ceiling of 2.36 and 178 ARM64 binaries at 2.39.
+Both Linux builds passed 15 service and download checks, five integration tests, three binary compatibility tests, startup, GUI, signal handling, 1.6.2 Debian upgrade, removal and synthetic account preservation. The Debian and AppImage application trees matched on each architecture. The glibc checks covered 173 AMD64 binaries through 2.36 and 178 ARM64 binaries through 2.39.
 
-The offscreen SwiftUI and Qt Mono views with the update prompt both measured 440 × 364 logical points. The weekly Classic views measured 440 × 371. The Qt suites captured 28 states per platform. Linux dimensions matched across architectures. Windows matched 27 of 28 at equal scale. Its native removal confirmation was one logical pixel shorter. The tests include weekly-only limits, mixed accounts, update progress and errors, both layouts, search, folding, reset review and sign-in recovery. Font rasterization, native dialogs and animation rendering vary by OS.
+## Windows and session handling
 
-## Account checks
+With the signed-out Windows companion, Realm restored a minimized managed window three times in 47–78 ms. With an independently opened companion, three activations took 16–78 ms. Realm retained the standard session and displayed guidance instead of starting another instance. On Ubuntu ARM64, three managed activations took 176–181 ms under Xvfb and Fluxbox. These are individual test observations including polling time.
 
-Earlier candidate checks exercised foreground activation of an existing Codex process on macOS and Fedora. The final Windows build restored the signed-out companion three times in 47–62 ms. Authorized read-only checks on the Mac verified usage and model catalogs. Isolated selections survived reopening without changing the original account files. On the guests the real CLI produced a sign-in link and cancelled cleanly. Service tests used temporary profiles and simulated upstream responses for switching, failures and resets.
+The real CLI produced a sign-in link and cancelled cleanly on Windows and both Linux architectures. Automated tests used fixtures for account selection, isolation, missing or expired credentials, interrupted sign-in, network failure and banked resets. No personal sessions were transferred to the guests.
 
-## Performance samples
+## Interaction and performance
 
-Three paired runs compared the 1.6.1 service at `7914348` with the updated service on the same Mac using bundled Node 22.22.0. Each run alternated between two fixture accounts 12 times after refresh. The median of the three run medians fell from **64.2 ms to 38.7 ms**. Additional limit reads fell from **12 to zero** per run. Advancing the clock by 31 seconds triggered a fresh read. The timing includes fixture polling and excludes internet latency.
+The Qt suites captured 28 states per target. Both Linux builds matched each other in size. Windows matched 27 at equivalent scale. Its native removal confirmation was one logical pixel shorter. Offscreen SwiftUI and Qt views both measured 440 × 338 for a weekly-only Mono account with one reset, 440 × 371 for weekly Classic, and 440 × 364 for the Mono update prompt. This checks layout geometry. Fonts and native dialogs can render differently.
 
-One final Windows VM run measured 1,514 ms and 109 MiB GUI working set on fresh launch, then 445 ms and 93 MiB on relaunch. These single observations do not establish a general startup, memory or battery improvement.
+Three paired runs on one Mac used bundled Node 22.22.0 and the Windows/Linux service with a simulated 2.5-second limit request on a different account. The previous service finished the switch in 2,537, 4,557 and 2,579 ms. The candidate finished in 38 ms in each run, while the other read was still pending. Both versions issued zero additional limit reads in a separate sequence of twelve warm switches. These measurements exclude real network latency.
+
+One Windows run measured 2,552 ms to a responsive fresh window with 109 MiB GUI working set and 709 ms with 92 MiB on relaunch. This sample does not establish a general startup, memory or battery improvement.
 
 ## Limits and distribution
 
-- Completed browser authorization, live signed-in switching with new model requests in the guests, real credit redemption and interactive PackageKit approval remain unverified. The tests did not export personal sign-ins to the guests.
-- Windows 10, native Windows x64 and Intel Mac hardware were outside the test matrix. Fedora’s custom Quickshell panel displayed a generic glyph even though GTK resolved the Realm icon.
-- Updates use an Ed25519-signed manifest. The Mac application is ad hoc signed without Apple notarization. Windows Setup has no Authenticode signature. Local policy may restrict installation.
-- The helper still needs readable credential files. Existing profiles retain their storage format. See [local storage and recovery](PRIVACY.md).
+- Completed browser authorization, new model requests using live guest accounts, real credit redemption and interactive PackageKit approval were outside this run.
+- Windows 10, native Windows x64, Intel Mac hardware and a live Wayland desktop were not tested for this release. The Sway and Hyprland response tests use simulated command results. The previously reported custom Fedora panel icon remains unverified.
+- Both updater versions verified the Ed25519 signature and the sizes and SHA-256 digests of all six packages. The Mac app uses an ad hoc signature without Apple notarization. Windows Setup lacks an Authenticode signature. Local policy may restrict installation.
+- Existing profiles retain their storage format. The helper requires readable credentials. See [local storage and recovery](PRIVACY.md).

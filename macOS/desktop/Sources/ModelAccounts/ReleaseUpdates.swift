@@ -57,7 +57,7 @@ final class ReleaseUpdates {
 
     var label: String {
         switch phase {
-        case .idle: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.2"
+        case .idle: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.3"
         case .checking: "Checking…"
         case let .downloading(percent): "Downloading \(percent)%"
         case .current: "Up to date"

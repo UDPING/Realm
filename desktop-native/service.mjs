@@ -87,7 +87,7 @@ async function refresh(id) {
         data.signInName = await live.signInName(id, data.email);
       status.set(id, { ...data, updated: Date.now(), notice: previous.notice });
     } catch (e) {
-      if (e.signInRequired || (id === "first" && e.code === "ENOENT"))
+      if (e.signInRequired)
         return logout(e.revoked === true);
       status.set(id, {
         ...previous,
@@ -116,6 +116,15 @@ async function refresh(id) {
     else publish();
   }
 }
+function fresh(usage, seconds, now = Date.now()) {
+  if (!usage) return false;
+  // A reset or an expiring credit can invalidate a long polling interval.
+  // Only cross each deadline once, even if the server still reports the old date.
+  if (usage.retry) return now < usage.retry && usage.retry - now <= 180000;
+  if (!(now >= usage.updated && now - usage.updated < seconds * 1000)) return false;
+  const due = epoch => epoch * 1000 > usage.updated && epoch * 1000 <= now;
+  return !due(usage.expiresAt) && !usage.limits.some(window => due(window.resetsAt));
+}
 async function poll(seconds) {
   const ids = rows()
     .map((a) => a.id)
@@ -123,7 +132,7 @@ async function poll(seconds) {
       const u = status.get(id);
       return (
         !(id === "first" && !gateway) &&
-        (!u || Date.now() >= (u.retry || u.updated + seconds * 1000))
+        !fresh(u, seconds)
       );
     })
     .sort(
@@ -333,7 +342,10 @@ async function handle(msg) {
   error = "";
   publish();
   try {
-    await batch;
+    // An unrelated account may be offline. Only serialize a mutation
+    // against a read of the same profile. Add can repair any existing row.
+    if (action === "add") await batch;
+    else if (id) await reading.get(id);
     if (exiting) return;
     if (
       ["select", "remove", "redeem"].includes(action) &&
@@ -356,7 +368,9 @@ async function handle(msg) {
         status.delete(id);
         break;
       case "select":
-        if (!gateway || status.get(id)?.signedIn === false)
+        if (status.get(id)?.signedIn === false)
+          throw Error("Sign in to this account again.");
+        if (!gateway)
           throw Error("Open Codex with the switcher first.");
         if (gateway.busy())
           throw Error("Wait for the current response to finish.");
@@ -368,8 +382,7 @@ async function handle(msg) {
         // The catalog check already verified the session. Reuse fresh display
         // data without restarting the CLI or extending its refresh deadline.
         const cached = status.get(id);
-        const age = Date.now() - cached?.updated;
-        if (cached?.stale || !(age >= 0 && age < 30000)) await refresh(id);
+        if (cached?.stale || !fresh(cached, 30)) await refresh(id);
         break;
       case "redeem":
         await redeem(msg);
@@ -377,12 +390,17 @@ async function handle(msg) {
       case "open":
       case "standard":
         await launch(msg.path, action === "standard");
+        // A previous workspace logout must not delay a new login.
+        if (gateway && status.get("first")?.signedIn === false) status.delete("first");
         break;
     }
   } catch (e) {
     // JSON parse errors can include fragments of auth.json. Neither those
     // nor filesystem errors should cross the process boundary.
-    error =
+    if (action === "select" && e.signInRequired) {
+      status.set(id, { signedIn: false, limits: [], retry: Date.now() + 30000 });
+    }
+    error = e.signInRequired ? "Sign in to this account again." :
       e.code != null || e instanceof SyntaxError || e instanceof TypeError
         ? "Could not complete the request. Check your connection and app location."
         : e.message;

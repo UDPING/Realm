@@ -8,8 +8,11 @@ Run from the repository root with Node 22 and, for Swift, Xcode on macOS.
 
 ```sh
 node --test tests/*.test.mjs updates/update.test.mjs desktop-native/tests/download.test.mjs
+REALM_STAGE="$PWD/shared" node --test desktop-native/tests/service.test.mjs
 swift test --package-path macOS/desktop
 ```
+
+The service command above uses temporary credentials and executable scripts on macOS and Linux. On Windows, run the installer suite with the compiled fixture bridge instead. The slow-account regression holds one usage request for 2.5 seconds and verifies that a warm switch to another profile finishes while that request is still pending.
 
 Follow the [desktop build and test instructions](../desktop-native/README.md#developer-build) to exercise the staged service, real CLI sign-in through cancellation, startup and UI suites. Check the version and verification key in each extracted package. Compare the installed resources with the staging tree. Verify both the ELF architecture and the highest required glibc version on Linux.
 

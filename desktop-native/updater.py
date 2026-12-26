@@ -10,7 +10,7 @@ from PySide6.QtCore import QProcess, QTimer
 from integration import BIN, NODE, ROOT, WIN, environment
 from widgets import download_icon
 
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 
 
 def restart_linux(target):

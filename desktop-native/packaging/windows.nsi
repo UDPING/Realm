@@ -6,14 +6,14 @@ CRCCheck force
 SetCompressor zlib
 Name "Realm"
 Caption "Realm Setup"
-OutFile "Realm-1.6.2-Windows-x64.exe"
+OutFile "Realm-1.6.3-Windows-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Realm Native"
-BrandingText "Realm  1.6.2"
-VIProductVersion "1.6.2.0"
+BrandingText "Realm  1.6.3"
+VIProductVersion "1.6.3.0"
 VIAddVersionKey "ProductName" "Realm"
 VIAddVersionKey "FileDescription" "Realm for Windows"
-VIAddVersionKey "FileVersion" "1.6.2"
-VIAddVersionKey "ProductVersion" "1.6.2"
+VIAddVersionKey "FileVersion" "1.6.3"
+VIAddVersionKey "ProductVersion" "1.6.3"
 VIAddVersionKey "LegalCopyright" "Realm"
 !include MUI2.nsh
 !include WinVer.nsh
@@ -135,7 +135,7 @@ Function .onInit
         StrCpy $INSTDIR $0
         StrCpy $upgrade 1
         ReadRegStr $0 HKCU "${ARP}" "DisplayVersion"
-        ${VersionCompare} "$0" "1.6.2" $1
+        ${VersionCompare} "$0" "1.6.3" $1
         ${If} $1 == 1
             !insertmacro StopSetup 1638 "A newer version of Realm is already installed."
         ${EndIf}
@@ -190,7 +190,7 @@ Section "Realm"
     SetOutPath "$INSTDIR\Current"
     CreateShortCut "$SMPROGRAMS\${SHORTCUT}" "$INSTDIR\Current\Realm.exe"
     WriteRegStr HKCU "${ARP}" "DisplayName" "Realm (Codex)"
-    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.6.2"
+    WriteRegStr HKCU "${ARP}" "DisplayVersion" "1.6.3"
     WriteRegStr HKCU "${ARP}" "Publisher" "Realm"
     WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Current\Realm.exe"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"

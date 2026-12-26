@@ -98,7 +98,7 @@ lines.on("line", (line) => {
             primary: {
               windowDurationMins: 300,
               usedPercent: 24,
-              resetsAt: expires,
+              resetsAt: opts.soon ? Math.floor(Date.now() / 1000) + 5 : expires,
             },
             secondary: {
               windowDurationMins: 10080,
@@ -120,6 +120,7 @@ lines.on("line", (line) => {
           }),
         },
       };
+      if (opts.slow === email) return setTimeout(() => reply(result), 2500);
       if (opts.delay) return setTimeout(() => reply(result), opts.delay);
       return reply(result);
     }

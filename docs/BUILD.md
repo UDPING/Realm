@@ -30,7 +30,7 @@ A maintainer with the corresponding private key can run the following from the r
 
 ```sh
 node updates/sign.mjs dist/Realm "$REALM_RELEASE_KEY"
-(cd dist/Realm && shasum -a 256 Realm-1.6.2-* realm-update.json > SHA256SUMS)
+(cd dist/Realm && shasum -a 256 Realm-1.6.3-* realm-update.json > SHA256SUMS)
 ```
 
 Publish only the six named installers, `realm-update.json` and `SHA256SUMS` under the matching stable version tag. Make the release public after all assets are uploaded. The signature authenticates updates for existing installations. It is separate from Apple notarization and Windows Authenticode.

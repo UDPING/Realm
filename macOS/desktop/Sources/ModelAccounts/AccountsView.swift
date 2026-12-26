@@ -27,6 +27,8 @@ struct AccountsView: View {
         guard !query.isEmpty else { return controller.accounts }
         return controller.accounts.filter {
             $0.name.localizedCaseInsensitiveContains(query) || $0.plan.localizedCaseInsensitiveContains(query)
+                || $0.title(alias: UserDefaults.standard.string(forKey: $0.aliasKey) ?? "",
+                            profile: controller.usage[$0.id]).localizedCaseInsensitiveContains(query)
         }
     }
     private var showsSearch: Bool { searchRevealed || !search.isEmpty }
@@ -258,7 +260,7 @@ struct AccountsView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
-            TextField("Search by email or plan", text: $search).textFieldStyle(.plain)
+            TextField("Search name, email or plan", text: $search).textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onExitCommand {
                     search = ""

@@ -71,8 +71,10 @@ class DesktopIntegration(unittest.TestCase):
                 clear=True,
             ):
                 executable = Path(tmp) / tool
+                reply = '[{"success":true}]' if tool == "swaymsg" else "ok"
                 executable.write_text(
-                    '#!/bin/sh\necho "$@" > "$PATH/result"\necho ok\n'
+                    '#!/bin/sh\necho "$@" > "$PATH/result"\n'
+                    f"echo '{reply}'\n"
                 )
                 executable.chmod(0o700)
                 for invalid in (-1, 0, True, "43", 2**32):
@@ -80,6 +82,10 @@ class DesktopIntegration(unittest.TestCase):
                     self.assertFalse(self.app.findChildren(QProcess))
                 self.await_focus()
                 self.assertEqual((Path(tmp) / "result").read_text().strip(), command)
+                if tool == "swaymsg":
+                    for reply in ("invalid", "[]", '[{"success":true},{"success":false}]'):
+                        executable.write_text(f"#!/bin/sh\necho '{reply}'\n")
+                        self.await_focus(expect_failure=True)
 
     def test_installer_arch(self):
         for machine, deb, rpm in [
@@ -117,6 +123,9 @@ fi
 """
                 )
                 tool.chmod(0o700)
+                sway = Path(tmp) / "swaymsg"
+                sway.write_text('#!/bin/sh\necho \'[{"success":false}]\'\n')
+                sway.chmod(0o700)
                 os.environ.pop("DISPLAY", None)
                 focus(43)
                 self.assertFalse(self.app.findChildren(QProcess))
@@ -124,6 +133,11 @@ fi
                 self.await_focus()
                 self.assertEqual(output.read_text().strip(), "-ia 0x24")
                 output.unlink()
+                os.environ.update(WAYLAND_DISPLAY="wayland-0", SWAYSOCK="/tmp/test")
+                self.await_focus()
+                self.assertEqual(output.read_text().strip(), "-ia 0x24")
+                output.unlink()
+                os.environ.pop("SWAYSOCK")
                 # Hyprland reports some failures on stdout with a successful exit.
                 os.environ.update(WAYLAND_DISPLAY="wayland-0", HYPRLAND_INSTANCE_SIGNATURE="test")
                 native = Path(tmp) / "hyprctl"

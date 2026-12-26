@@ -90,3 +90,43 @@ test("a malformed removal list never resurrects credentials", async t => {
     await assert.rejects(open(),/registry/);
   }
 });
+
+test("only missing sign-ins request reauthentication, without removing accounts", async t => {
+  const {open, registry, workspaceState} = await fixture(t);
+  const original = JSON.stringify({accounts:[{id:"first"},{id}], modelAccount:id});
+  await writeFile(registry, original);
+  const live = await open();
+  const secondary = join(await live.prepare(id), "state");
+  for (const [key, directory] of [["first", workspaceState], [id, secondary]]) {
+    const auth = join(directory, "auth.json");
+    await assert.rejects(live.credentials(key), error => error.signInRequired === true);
+    await writeFile(auth, '{"broken":"fixture-only"');
+    await assert.rejects(live.credentials(key), error =>
+      !error.signInRequired && !String(error).includes("fixture-only"));
+    await writeFile(auth, JSON.stringify({tokens:{access_token:"fixture", account_id:key}}));
+    assert.equal((await live.credentials(key)).account_id, key);
+  }
+  assert.equal(await readFile(registry, "utf8"), original);
+  assert.equal((await open()).modelAccount, id);
+});
+
+test("an unavailable CLI reader leaves interrupted sign-ins intact for retry",
+  {skip: process.platform === "win32"}, async t => {
+    const {storage, workspaceState} = await fixture(t);
+    const events = [];
+    const live = await createLiveAccounts("/usr/bin/false", {
+      storage, workspaceState, onLoginProgress: stage => events.push(stage)
+    });
+    const profiles = [id, "93357826-3abd-4582-97c1-451defbca446"];
+    const contents = JSON.stringify({tokens:{account_id:"sample", access_token:"fixture"}});
+    const files = [];
+    for (const key of profiles) {
+      const path = join(await live.prepare(key), "state", "auth.json");
+      await writeFile(path, contents);
+      files.push(path);
+    }
+    assert.equal(await live.recoverLogins(), 0);
+    assert.deepEqual(events, profiles.map(() => "profile_recovery_deferred"));
+    for (const path of files) assert.equal(await readFile(path, "utf8"), contents);
+    assert.deepEqual(live.snapshot().accounts.map(row => row.id), ["first"]);
+  });

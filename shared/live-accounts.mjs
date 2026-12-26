@@ -73,7 +73,7 @@ async function openServer(cli, directory, overrides = [], environment = profileE
     if (message.error) {
       const error = new Error('Codex account request failed (' + String(message.error.code ?? 'unknown') + ').');
       error.code = message.error.code;
-      error.signInRequired = /refresh.token.{0,50}(revoked|expired|reused|invalidated)|session has expired/i.test(message.error.message ?? '');
+      error.signInRequired = /refresh.token.{0,50}(revoked|expired|reused|invalidated)|session has expired|refresh_token_(?:expired|revoked|reused)|not signed in|login required/i.test(message.error.message ?? '');
       error.revoked = /refresh.token.{0,50}(revoked|reused|invalidated)/i.test(message.error.message ?? '');
       entry.reject(error);
     }
@@ -87,7 +87,7 @@ async function openServer(cli, directory, overrides = [], environment = profileE
     try {
       return await new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject });
-        timer = setTimeout(() => reject(requestError), 12_000);
+        timer = setTimeout(() => reject(requestError), method === 'accountSession/list' ? 1500 : 12_000);
         child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
       });
     } finally {
@@ -128,12 +128,14 @@ function normalizeAccount(result) {
 export function usageWindow(window) {
   if (!window || !Number.isFinite(window.usedPercent)) return null;
   const minutes = window.windowDurationMins;
+  const reset = Number.isFinite(window.resetsAt) && window.resetsAt > 0 &&
+    window.resetsAt <= 8.64e12 ? window.resetsAt : undefined;
   return {
     remaining: Math.round(Math.max(0, Math.min(100, 100 - window.usedPercent))),
     label: minutes === 300 ? '5-hour' : minutes === 10080 ? 'Weekly' :
       Number.isFinite(minutes) ? (minutes % 60 === 0 ? minutes / 60 + '-hour' : minutes + '-minute') : 'Usage',
-    resetsAt: Number.isFinite(window.resetsAt) ? window.resetsAt : undefined,
-    reset: Number.isFinite(window.resetsAt) ? new Date(window.resetsAt * 1000).toLocaleString(undefined, {
+    resetsAt: reset,
+    reset: reset ? new Date(reset * 1000).toLocaleString(undefined, {
       weekday: 'short', hour: 'numeric', minute: '2-digit'
     }) : ''
   };
@@ -252,8 +254,15 @@ export async function createLiveAccounts(cli, {
     return { active: state.active, accounts: state.accounts.map(({ id, name, plan }) => ({ id, name, plan })) };
   }
 
+  function needsLogin() {
+    return Object.assign(new Error('Sign in to this account again.'), { signInRequired: true });
+  }
+
   async function workspaceAuth() {
-    const raw = await readFile(join(workspaceState, 'auth.json'), 'utf8');
+    const raw = await readFile(join(workspaceState, 'auth.json'), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') throw needsLogin();
+      throw error;
+    });
     try { return JSON.parse(raw); }
     catch { throw Error('Unable to read the Codex workspace sign-in.'); }
   }
@@ -261,8 +270,11 @@ export async function createLiveAccounts(cli, {
   async function storedTokens(id, prepared) {
     const auth = workspaceState && id === 'first'
       ? await workspaceAuth()
-      : await privateFile(join(prepared ?? await prepare(id), 'state', 'auth.json'));
-    if (!auth.tokens?.access_token || !auth.tokens?.account_id) throw new Error('Sign in to the selected model account.');
+      : await privateFile(join(prepared ?? await prepare(id), 'state', 'auth.json')).catch(error => {
+          if (error.code === 'ENOENT') throw needsLogin();
+          throw error;
+        });
+    if (!auth.tokens?.access_token || !auth.tokens?.account_id) throw needsLogin();
     const expected = state.accounts.find(row => row.id === id)?.binding;
     if (expected && expected !== binding(auth.tokens)) throw Error('Account identity changed. Sign in again.');
     return auth.tokens;
@@ -288,9 +300,8 @@ export async function createLiveAccounts(cli, {
     if (!state.accounts.some(account => account.id === id)) throw new Error('Unknown model account.');
     const workspace = workspaceState && id === 'first';
     const dir = workspace ? await mkdtemp(join(tmpdir(), 'realm-account-reader-')) : await prepare(id);
-    if (!workspace && state.accounts.find(row => row.id === id)?.binding) {
-      try { await storedTokens(id, dir); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (!workspace) {
+      await storedTokens(id, dir);
     }
     let server;
     try {
@@ -425,7 +436,9 @@ export async function createLiveAccounts(cli, {
           await save(current => ({ ...current, accounts: [...current.accounts, { id: entry.name, ...identity, binding: hash }] }));
           recovered++;
         } catch (error) {
-          if (!error.signInRequired) throw error;
+          // One interrupted or unreadable profile must not prevent recovery
+          // of another. Preserve the original files for a later retry.
+          if (!error.signInRequired) onLoginProgress('profile_recovery_deferred');
         } finally {
           server?.close();
         }

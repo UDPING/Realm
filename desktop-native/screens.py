@@ -374,9 +374,9 @@ class Screens:
                         self.field.setSelection(start, end - start)
             extra = 38 if available else 0
             self.field.setGeometry(64, 8, w - 126 - extra, 33)
-            self.field.setPlaceholderText("Search by email or plan")
+            self.field.setPlaceholderText("Search name, email or plan")
             self.field.setTextMargins(16, 0, 24, 0)
-            self.field.setAccessibleName("Search accounts by email or plan")
+            self.field.setAccessibleName("Search accounts by name, email or plan")
             c.label(73, 17, 15, 15, "").setPixmap(
                 icon("find", self.t.sub).pixmap(15, 15)
             )
@@ -546,7 +546,7 @@ class Screens:
             c.label(dx, dy, ew, 17, email, size, 400, LEFT, t.sub).setToolTip(email)
             c.label(dx + ew, dy, 14, 17, "·", 11, 500, CENTER, t.sub)
             dx += ew + 14
-        if a.get("loading") and not signed:
+        if a.get("loading") and not signed and not a.get("limits"):
             Spinner(c, dx, dy + 3, 11)
         elif not signed:
             c.box(dx, dy + 3, 11, 11, t.sub, 5)
@@ -918,6 +918,8 @@ class Screens:
             for a in self.rows
             if query in a["name"].casefold()
             or query in (a.get("plan") or "").casefold()
+            or query in (a.get("displayName") or self.prefs.value(self.alias_key(a), "")
+                         or a.get("signInName") or "").casefold()
         ]
         if (
             len(rows) == 1

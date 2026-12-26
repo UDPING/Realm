@@ -605,3 +605,49 @@ test("warm switches share fresh limits and expired data is fetched again", async
   assert.equal(reads(), before + 1);
   await q.close();
 });
+
+test("an unrelated slow account cannot stall switching or duplicate a read", async t => {
+  const q = await setup(t);
+  const slow = await q.add("slow@example.test");
+  await q.act("open", {path:q.desktop});
+  q.advance(31);
+  const fast = await q.add("fast@example.test");
+  q.scenario({slow:slow.name});
+  q.send("poll",{interval:30});
+  await until(() => q.row(slow.id).loading, "slow account pending");
+  const start = performance.now();
+  q.send("select",{id:fast.id});
+  await until(() => q.state().selected === fast.id && !q.state().busy,"selection");
+  t.diagnostic("Switch with unrelated 2500ms read " + Math.round(performance.now()-start) + " ms");
+  assert.ok(q.row(slow.id).loading);
+  await until(() => !q.row(slow.id).loading, "read finishes");
+  assert.equal(q.calls("account/rateLimits/read").filter(x=>x.email===slow.name).length,2);
+  await q.close();
+});
+
+test("crossing a reset deadline refreshes before the interval and only once", async t => {
+  const q = await setup(t);
+  const a = await q.add("reset@example.test",{soon:true});
+  const before = q.calls("account/rateLimits/read").length;
+  await q.poll(10);
+  assert.equal(q.calls("account/rateLimits/read").length,before+1);
+  q.send("poll",{interval:300});
+  await sleep(150);
+  assert.equal(q.calls("account/rateLimits/read").length,before+1);
+  assert.equal(q.row(a.id).signedIn,true);
+});
+
+test("missing secondary credentials stay recoverable without resurrecting the old profile", async t => {
+  const q = await setup(t);
+  const a = await q.add("recover@example.test");
+  rmSync(join(q.root,"profiles",a.id,"state","auth.json"));
+  await q.poll();
+  assert.equal(q.row(a.id).signedIn,false);
+  const repaired = await q.add(a.name);
+  assert.notEqual(repaired.id,a.id);
+  assert.equal(q.row(a.id),undefined);
+  await q.quit();
+  await q.start();
+  assert.ok(q.row(repaired.id));
+  assert.equal(q.row(a.id),undefined);
+});

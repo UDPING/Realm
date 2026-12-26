@@ -99,6 +99,21 @@ def focus(pid, on_failure=None):
         if user.IsIconic(target):
             if not user.ShowWindowAsync(target, 9):
                 raise OSError("Windows declined window restoration")
+            # Restoring a minimized window is asynchronous. Check the owner
+            # again before raising it in case the original window closed.
+            def restored(attempt=0):
+                owner = ctypes.c_ulong()
+                user.GetWindowThreadProcessId(target, ctypes.byref(owner))
+                if owner.value == pid:
+                    if user.IsIconic(target) and attempt < 8:
+                        QTimer.singleShot(40, lambda: restored(attempt + 1))
+                        return
+                    if not user.IsIconic(target) and user.SetForegroundWindow(target):
+                        return
+                if on_failure:
+                    on_failure()
+            if on_failure:
+                QTimer.singleShot(40, restored)
             return
         if not user.SetForegroundWindow(target):
             raise OSError("Windows declined foreground activation")
@@ -148,6 +163,14 @@ def _focus_linux(pid, on_failure):
                 return attempt()
             if tool == "hyprctl" and output.strip() not in (b"ok", b"", b"true"):
                 return attempt()
+            if tool == "swaymsg":
+                import json
+                try:
+                    replies = json.loads(output)
+                    if not replies or not all(item.get("success") is True for item in replies):
+                        return attempt()
+                except (ValueError, TypeError, AttributeError):
+                    return attempt()
             if tool == "wmctrl" and args == ["-lp"]:
                 for row in output.splitlines():
                     fields = row.split(None, 3)
@@ -196,7 +219,8 @@ class Integration:
         )
         if not path:
             return
-        if not os.access(path, os.X_OK) or not Path(path).is_file():
+        if (not os.access(path, os.X_OK) or not Path(path).is_file()
+                or (WIN and Path(path).suffix.lower() != ".exe")):
             QMessageBox.warning(
                 self, "Realm", "Choose an executable desktop application."
             )
@@ -235,6 +259,8 @@ class Integration:
         self.local_error = ""
 
         def start(path):
+            if self.closing or self.busy:
+                return
             self.send("standard" if standard else "open", path=path)
 
         if self.state["connection"] != "closed":
@@ -243,19 +269,18 @@ class Integration:
         chosen = self.prefs.value("desktop", "")
         if WIN:
             script = """[Console]::OutputEncoding=[Text.UTF8Encoding]::new()
-$session=[Diagnostics.Process]::GetCurrentProcess().SessionId
-$p=Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq $session -and $_.MainWindowHandle -ne 0} | Select-Object -First 1
-if($p){Write-Output ('pid='+$p.Id);exit}
 foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
   $app=Get-AppxPackage -Name $n | Select-Object -First 1
-  if($app){$entry=(Get-AppxPackageManifest $app).Package.Applications.Application|Select-Object -First 1
+  if($app){$entry=(Get-AppxPackageManifest $app).Package.Applications.Application |
+      Where-Object { [IO.Path]::GetFileName($_.Executable) -in 'ChatGPT.exe','Codex.exe' } |
+      Select-Object -First 1
     if ($entry.Executable) {Join-Path $app.InstallLocation $entry.Executable;exit}}
 }"""
 
             def received(code, text):
                 if text.startswith("pid=") and text[4:].isdigit():
                     try:
-                        focus(int(text[4:]))
+                        focus(int(text[4:]), lambda: self.message("Use the task switcher to return to Codex."))
                     except OSError:
                         self.message("Use the task switcher to return to Codex.")
                     else:
@@ -297,7 +322,9 @@ foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
 
         def choose(paths):
             for path in paths:
-                if path and Path(path).is_file() and os.access(path, os.X_OK):
+                if (path and Path(path).is_absolute() and Path(path).is_file()
+                        and os.access(path, os.X_OK)
+                        and (not WIN or Path(path).suffix.lower() == ".exe")):
                     start(path)
                     return
             prompt = QMessageBox(self)
@@ -322,6 +349,10 @@ foreach($n in 'OpenAI.Codex','OpenAI.ChatGPT-Desktop','OpenAI.ChatGPT'){
             if running:
                 received(0, f"pid={running}")
                 return
+            # A saved application can be launched without starting PowerShell.
+            if (chosen and Path(chosen).is_absolute() and Path(chosen).is_file()
+                    and Path(chosen).suffix.lower() == ".exe" and os.access(chosen, os.X_OK)):
+                return start(chosen)
             self.command(
                 Path(os.environ["SystemRoot"])
                 / "System32/WindowsPowerShell/v1.0/powershell.exe",

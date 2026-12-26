@@ -85,6 +85,15 @@ final class CodexController {
         var displayName: String? = nil
         var signInName: String? = nil
 
+        func fresh(since updated: Date, at now: Date, interval: Int) -> Bool {
+            guard (0..<Double(interval)).contains(now.timeIntervalSince(updated)) else { return false }
+            func crossed(_ timestamp: TimeInterval?) -> Bool {
+                guard let timestamp else { return false }
+                return timestamp > updated.timeIntervalSince1970 && timestamp <= now.timeIntervalSince1970
+            }
+            return !crossed(expiresAt) && !limits.contains { crossed($0.resetsAt) }
+        }
+
         static func parse(_ data: Data) throws -> Usage {
             let snapshot = try JSONDecoder().decode(Self.self, from: data)
             return try snapshot.validated()
@@ -121,8 +130,11 @@ final class CodexController {
             guard !refreshingIDs.contains(id) else { return nil }
             if automatic {
                 if id == "first" && connection != .connected { return nil }
-                if let updated = updatedAt[id], now.timeIntervalSince(updated) < Double(interval) { return nil }
-                if let retry = retryAfter[id], retry > now { return nil }
+                if let retry = retryAfter[id] {
+                    // Retry independently of a longer user-selected polling interval.
+                    if (0...180).contains(retry.timeIntervalSince(now)) { return nil }
+                } else if let updated = updatedAt[id],
+                          usage[id]?.fresh(since: updated, at: now, interval: interval) == true { return nil }
             }
             return id
         }
@@ -232,7 +244,7 @@ final class CodexController {
         await accountRequest("select", id: id)
         guard error == nil, selectedID == id else { return }
         if let updated = updatedAt[id], !failedUsageIDs.contains(id),
-           (0..<30).contains(Date().timeIntervalSince(updated)) { return }
+           usage[id]?.fresh(since: updated, at: Date(), interval: 30) == true { return }
         await updateUsage(for: id)
     }
 

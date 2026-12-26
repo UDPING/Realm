@@ -1,12 +1,12 @@
-# Realm 1.6.2 for Windows and Linux
+# Realm 1.6.3 for Windows and Linux
 
 Download the [desktop release](https://github.com/UDPING/Realm/releases/latest). The installer digests are published in `SHA256SUMS`. Operating systems may restrict unsigned builds.
 
 ## Install
 
-- **Windows** — Open `Realm-1.6.2-Windows-x64.exe` and follow the installer. Launch **Realm (Codex)** from Start. The optional desktop shortcut is on the last page. Windows 10 and 11 x64 are the installation targets. Windows 11 on Arm uses Windows x64 translation. 32-bit Windows and Windows 10 on Arm are excluded. An unsigned build may be blocked by local policy.
-- **Ubuntu and Debian** — Open `Realm-1.6.2-Linux-amd64.deb` with the system package installer. Approve the dependency installation and open Realm from Applications. For ARM64 choose `Realm-1.6.2-Linux-arm64.deb`. Use glibc 2.36+ on amd64 or 2.39+ on arm64. Prefer this package for desktop integration. Package installation needs an administrator and may need internet access.
-- **Other Linux desktops** — Save `Realm-1.6.2-Linux-amd64.AppImage` in a permanent location. In Properties → Permissions allow execution, then open it. This portable edition relies on a compatible Linux desktop, glibc 2.36+, graphics and display libraries and permission to mount AppImages. A restricted desktop may require the Debian package. On ARM64 use `Realm-1.6.2-Linux-arm64.AppImage` with glibc 2.39+.
+- **Windows** — Open `Realm-1.6.3-Windows-x64.exe` and follow the installer. Launch **Realm (Codex)** from Start. The optional desktop shortcut is on the last page. Windows 10 and 11 x64 are the installation targets. Windows 11 on Arm uses Windows x64 translation. 32-bit Windows and Windows 10 on Arm are excluded. An unsigned build may be blocked by local policy.
+- **Ubuntu and Debian** — Open `Realm-1.6.3-Linux-amd64.deb` with the system package installer. Approve the dependency installation and open Realm from Applications. For ARM64 choose `Realm-1.6.3-Linux-arm64.deb`. Use glibc 2.36+ on amd64 or 2.39+ on arm64. Prefer this package for desktop integration. Package installation needs an administrator and may need internet access.
+- **Other Linux desktops** — Save `Realm-1.6.3-Linux-amd64.AppImage` in a permanent location. In Properties → Permissions allow execution, then open it. This portable edition relies on a compatible Linux desktop, glibc 2.36+, graphics and display libraries and permission to mount AppImages. A restricted desktop may require the Debian package. On ARM64 use `Realm-1.6.3-Linux-arm64.AppImage` with glibc 2.39+.
 
 Qt, Python, Node.js and the account helper ship with Realm. No developer tools are required. The ChatGPT desktop app, a browser, a ChatGPT sign-in and internet access are necessary for online use. Desktop availability is separate from the ability to install Realm. Check the official [Windows](https://developers.openai.com/codex/windows/windows-app) and [Linux](https://developers.openai.com/codex/linux/linux-app) system requirements. The Linux companion is in preview. In particular, the Debian 12 test covers Realm itself.
 
